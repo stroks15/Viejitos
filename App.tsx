@@ -5,8 +5,9 @@ import Tts from 'react-native-tts';
 import HoldToOpenSettings from './src/components/HoldToOpenSettings';
 import SoftAppCard from './src/components/SoftAppCard';
 import QuickControls from './src/screens/QuickControls';
-import SmsInbox from './src/screens/SmsInbox';
 import UnifiedInbox from './src/screens/UnifiedInbox';
+import PhoneDialer,{type CallLogEntry} from './src/screens/PhoneDialer';
+import FullContacts from './src/screens/FullContacts';
 import MedicineReminders,{type Reminder} from './src/screens/MedicineReminders';
 import PhotoGallery from './src/screens/PhotoGallery';
 import ShoppingList from './src/screens/ShoppingList';
@@ -18,7 +19,7 @@ type Feed={channelTitle:string;videos:Video[]};
 type PhoneContact={id:string;name:string;photoUri?:string;phoneNumbers:string[]};
 type EmergencyAction='call'|'wa-call'|'sms'|'wa-message';
 type EmergencyShortcut={contact:PhoneContact;action:EmergencyAction};
-const ContactsNative=NativeModules.ContactsModule as {getContacts:()=>Promise<PhoneContact[]>;pickContact?:()=>Promise<PhoneContact|null>} | undefined;
+const ContactsNative=NativeModules.ContactsModule as {getContacts:()=>Promise<PhoneContact[]>;pickContact?:()=>Promise<PhoneContact|null>;addContact?:()=>Promise<boolean>;openContact?:(id:string)=>Promise<boolean>} | undefined;
 type AppInfo={label:string;packageName:string;icon?:string};
 type WaNote={key:string;packageName:string;appName?:string;sender:string;text:string;time:number};
 type MissedCall={number:string;name:string;count:number;timestamp:number};
@@ -28,7 +29,7 @@ const Launcher=NativeModules.LauncherModule as {
  callNumber:(n:string)=>Promise<string>;isFlashAvailable:()=>Promise<boolean>;isTorchOn:()=>Promise<boolean>;setTorch:(on:boolean)=>Promise<boolean>;
  isNotificationAccessGranted:()=>Promise<boolean>;openNotificationAccessSettings:()=>Promise<boolean>;openAppSettings:()=>Promise<boolean>;
  getStoredNotifications:()=>Promise<WaNote[]>;clearStoredNotifications:()=>Promise<boolean>;getInsets:()=>Promise<Insets>;speakSpanish?:(text:string)=>Promise<boolean>;
- isDefaultDialer?:()=>Promise<boolean>;requestDefaultDialerRole?:()=>Promise<boolean>;setCallVoiceEnabled?:(enabled:boolean)=>Promise<boolean>;getMusicVolume?:()=>Promise<{current:number;max:number;low:boolean}>;setMusicVolumeMax?:()=>Promise<boolean>;getDeviceStatus?:()=>Promise<{battery:number;wifi:boolean;mobile:boolean}>;openSystemPanel?:(panel:string)=>Promise<boolean>;speakAndOpenApp?:(label:string,pkg:string)=>Promise<boolean>;getStoredSmsMessages?:()=>Promise<SmsMessage[]>;getMissedCalls?:()=>Promise<MissedCall[]>;setRingtoneProtection?:(enabled:boolean)=>Promise<boolean>;saveContactRelationship?:(number:string,relationship:string)=>Promise<boolean>;setAutoSpeakerEnabled?:(enabled:boolean)=>Promise<boolean>;requestExactAlarmPermission?:()=>Promise<boolean>;requestFullScreenAlarmPermission?:()=>Promise<boolean>;scheduleMedicineAlarm?:(id:string,name:string,dose:string,at:number,photo:string|undefined,daysJson:string,kind:string)=>Promise<boolean>;cancelMedicineAlarm?:(id:string)=>Promise<boolean>;getMedicineHistory?:()=>Promise<{id:string;reminderId:string;name:string;dose:string;at:number}[]>;getGalleryImages?:(limit:number)=>Promise<{id:string;uri:string;name:string}[]>;startSpeechRecognition?:()=>Promise<string>;captureMedicinePhoto?:()=>Promise<string>;
+ isDefaultDialer?:()=>Promise<boolean>;requestDefaultDialerRole?:()=>Promise<boolean>;setCallVoiceEnabled?:(enabled:boolean)=>Promise<boolean>;getMusicVolume?:()=>Promise<{current:number;max:number;low:boolean}>;setMusicVolumeMax?:()=>Promise<boolean>;getDeviceStatus?:()=>Promise<{battery:number;wifi:boolean;mobile:boolean}>;openSystemPanel?:(panel:string)=>Promise<boolean>;speakAndOpenApp?:(label:string,pkg:string)=>Promise<boolean>;getStoredSmsMessages?:()=>Promise<SmsMessage[]>;getMissedCalls?:()=>Promise<MissedCall[]>;getCallLog?:(limit:number)=>Promise<CallLogEntry[]>;openSystemDialer?:()=>Promise<boolean>;setRingtoneProtection?:(enabled:boolean)=>Promise<boolean>;saveContactRelationship?:(number:string,relationship:string)=>Promise<boolean>;setAutoSpeakerEnabled?:(enabled:boolean)=>Promise<boolean>;requestExactAlarmPermission?:()=>Promise<boolean>;requestFullScreenAlarmPermission?:()=>Promise<boolean>;scheduleMedicineAlarm?:(id:string,name:string,dose:string,at:number,photo:string|undefined,daysJson:string,kind:string)=>Promise<boolean>;cancelMedicineAlarm?:(id:string)=>Promise<boolean>;getMedicineHistory?:()=>Promise<{id:string;reminderId:string;name:string;dose:string;at:number}[]>;getGalleryImages?:(limit:number)=>Promise<{id:string;uri:string;name:string}[]>;startSpeechRecognition?:()=>Promise<string>;captureMedicinePhoto?:()=>Promise<string>;
 } | undefined;
 const DEBOUNCE_MS=400;
 const WHATSAPP_PKGS=['com.whatsapp','com.whatsapp.w4b'];
@@ -60,7 +61,7 @@ export default function App(){
  const [visibleApps,setVisibleApps]=useState(APPS.map(a=>a[0]));
  const [extraHomeApps,setExtraHomeApps]=useState<string[]>([]),[homeOrder,setHomeOrder]=useState(APPS.map(a=>a[0])),[homePicker,setHomePicker]=useState(false),[channelSearch,setChannelSearch]=useState('');
  const [settingsLoaded,setSettingsLoaded]=useState(false);
- const [contacts,setContacts]=useState<PhoneContact[]>([]),[contactsLoading,setContactsLoading]=useState(false),[contactsError,setContactsError]=useState(''),[contactsPage,setContactsPage]=useState(0),[contactSearch,setContactSearch]=useState('');
+ const [contacts,setContacts]=useState<PhoneContact[]>([]),[contactsLoading,setContactsLoading]=useState(false),[contactsError,setContactsError]=useState(''),[contactsPage,setContactsPage]=useState(0);
  const [emergencySlots,setEmergencySlots]=useState<(EmergencyShortcut|null)[]>(Array(20).fill(null));
  const [contactSlotIndex,setContactSlotIndex]=useState<number|null>(null),[pendingContact,setPendingContact]=useState<PhoneContact|null>(null),[contactChooser,setContactChooser]=useState(false),[actionChooser,setActionChooser]=useState(false);
  const [apps,setApps]=useState<AppInfo[]>([]),[appMap,setAppMap]=useState<Record<string,string>>({}),[pickFor,setPickFor]=useState<string|null>(null),[appSearch,setAppSearch]=useState('');
@@ -100,9 +101,44 @@ export default function App(){
   finally{setContactsLoading(false);}
  };
  useEffect(()=>{if(page===1&&contacts.length===0&&!contactsLoading)void loadContacts();},[page]);
- const filteredContacts=contactSearch.trim()?contacts.filter(contact=>{const q=contactSearch.trim().toLocaleLowerCase('es-MX');return contact.name.toLocaleLowerCase('es-MX').includes(q)||contact.phoneNumbers.some(phone=>phone.toLowerCase().includes(q));}):[];
+ const [contactsTab,setContactsTab]=useState<'all'|'emergency'>('all');
+ const [callLog,setCallLog]=useState<CallLogEntry[]>([]),[callLogLoading,setCallLogLoading]=useState(false),[phoneVisible,setPhoneVisible]=useState(false);
+ const loadCallLog=async()=>{
+  if(Platform.OS!=='android'||!Launcher)return;
+  setCallLogLoading(true);
+  try{
+   let granted=await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CALL_LOG);
+   if(!granted)granted=(await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_CALL_LOG,{title:'Permitir historial de llamadas',message:'FerOs necesita permiso para mostrar las llamadas recientes con nombre, fecha y duración.',buttonPositive:'Permitir',buttonNegative:'Ahora no'}))===PermissionsAndroid.RESULTS.GRANTED;
+   setCallLogPermission(granted);
+   if(!granted){setCallLog([]);return;}
+   setCallLog(await Launcher.getCallLog?.(100)||[]);
+  }catch{setCallLog([]);}
+  finally{setCallLogLoading(false);}
+ };
+ const openSystemDialer=async()=>{
+  try{const ok=await Launcher?.openSystemDialer?.();if(ok)return;}catch{}
+  Alert.alert('Teléfono del sistema','No se encontró otra aplicación de teléfono en este teléfono. Usa el teclado de FerOs para llamar.');
+ };
+ const addToEmergency=(contact:PhoneContact)=>{
+  const free=emergencySlots.findIndex(s=>s===null);
+  if(free<0){Alert.alert('Sin espacio libre','Los 20 espacios de emergencia ya están ocupados. Quita uno para agregar a '+contact.name+'.');return;}
+  setEmergencySlots(old=>old.map((s,i)=>i===free?{contact,action:'call'}:s));
+  Alert.alert('Agregado a emergencia',contact.name+' quedó en el espacio '+(free+1)+' con llamada telefónica. Puedes cambiar la acción desde EDITAR / QUITAR.');
+ };
+ const addNewContact=async()=>{
+  try{
+   const ok=await ContactsNative?.addContact?.();
+   if(ok===false){Alert.alert('Agregar contacto','No se pudo abrir el formulario de contactos del sistema.');return;}
+   setTimeout(()=>{void loadContacts();},1500);
+  }catch{Alert.alert('Agregar contacto','No se pudo abrir el formulario de contactos del sistema.');}
+ };
+ const openContactDetail=async(id:string)=>{
+  try{
+   const ok=await ContactsNative?.openContact?.(id);
+   if(ok===false)Alert.alert('Agenda','No se pudo abrir la ficha del contacto en la agenda del sistema.');
+  }catch{Alert.alert('Agenda','No se pudo abrir la ficha del contacto.');}
+ };
  const contactPageCount=5;
- const visibleContacts=filteredContacts.slice(contactsPage*6,contactsPage*6+6);
  const contactActions=(contact:PhoneContact)=>{
   const phone=contact.phoneNumbers[0]||'';
   if(!phone){Alert.alert(contact.name,'Este contacto no tiene un número telefónico.');return;}
@@ -154,8 +190,6 @@ export default function App(){
    try{setSmsPermission(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));}catch{}
    try{setCallLogPermission(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CALL_LOG));}catch{}
    try{setMissedCalls(await Launcher.getMissedCalls?.()||[]);}catch{}
-   try{setCallLogPermission(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CALL_LOG));}catch{}
-   try{setMissedCalls(await Launcher.getMissedCalls?.()||[]);}catch{}
   try{const status=await Launcher.getDeviceStatus?.();if(status)setDeviceStatus(status);}catch{}
  };
  const refreshRef=useRef(refreshNative);refreshRef.current=refreshNative;
@@ -180,6 +214,14 @@ export default function App(){
   if(d?.packages&&await openPackages(d.packages))return;
   if(d?.category){try{if(await Launcher.openCategory(d.category))return;}catch{}}
   if(d?.url){Linking.openURL(d.url).catch(()=>{});return;}
+  if(name==='RADIO'){
+   Alert.alert('Radio en el teléfono','Este teléfono no tiene aplicación de radio FM. ¿Quieres buscar radio en vivo en internet? Se abrirá fuera de FerOs.',[
+    {text:'Buscar radio en vivo',onPress:()=>{Linking.openURL('https://www.youtube.com/results?search_query='+encodeURIComponent('radio en vivo México')).catch(()=>Alert.alert('Radio','No se pudo abrir la búsqueda de radio.'));}},
+    {text:'Elegir aplicación',onPress:()=>setPickFor(name)},
+    {text:'Cancelar',style:'cancel'}
+   ]);
+   return;
+  }
   Alert.alert(name,'No se encontró una aplicación para este botón. Elige una en Ajustes → Aplicaciones de los botones.',[{text:'Elegir ahora',onPress:()=>setPickFor(name)},{text:'Cancelar',style:'cancel'}]);
  };
  const openWhatsApp=async(pkg?:string)=>{const list=pkg?[pkg,...WHATSAPP_PKGS.filter(p=>p!==pkg)]:WHATSAPP_PKGS;if(await openPackages(list))return;Alert.alert('WhatsApp','WhatsApp no está instalado en este teléfono.');};
@@ -200,7 +242,7 @@ export default function App(){
    const assigned=apps.find(a=>a.packageName===appMap[name]);const isTorch=name==='LINTERNA';const lit=isTorch&&torchOn;
    const label=appAliases['builtin:'+name]||name;
    const colors=['#3778B8','#168C72','#7756A5','#C27A35','#B95050','#477E91','#637B45','#566477'];
-   return <SoftAppCard key={name} label={lit?'Linterna encendida':label} glyph={glyph} iconName={iconOverrides['builtin:'+name]||iconFor(name)} icon={assigned?.icon?'data:image/png;base64,'+assigned.icon:undefined} color={lit?'#B88716':appColors['builtin:'+name]||colors[i%colors.length]} onSpeak={()=>{if(voice)say(label);}} onPress={()=>{if(Date.now()-lastTap.current<DEBOUNCE_MS)return;lastTap.current=Date.now();setAllAppsVisible(false);if(name==='CONTACTOS')go(1);else if(name==='WHATSAPP')go(5);else if(name==='MEDICINAS')setActiveFeature('medicine');else if(name==='GALERÍA')setActiveFeature('gallery');else if(name==='COMPRAS')setActiveFeature('shopping');else if(isTorch)void toggleTorch();else void openTileApp(name);}}/>;
+   return <SoftAppCard key={name} label={lit?'Linterna encendida':label} glyph={glyph} iconName={iconOverrides['builtin:'+name]||iconFor(name)} icon={assigned?.icon?'data:image/png;base64,'+assigned.icon:undefined} color={lit?'#B88716':appColors['builtin:'+name]||colors[i%colors.length]} onSpeak={()=>{if(voice)say(label);}} onPress={()=>{if(Date.now()-lastTap.current<DEBOUNCE_MS)return;lastTap.current=Date.now();setAllAppsVisible(false);if(name==='CONTACTOS')go(1);else if(name==='LLAMAR'){setPhoneVisible(true);void loadCallLog();}else if(name==='WHATSAPP')go(5);else if(name==='MEDICINAS')setActiveFeature('medicine');else if(name==='GALERÍA')setActiveFeature('gallery');else if(name==='COMPRAS')setActiveFeature('shopping');else if(isTorch)void toggleTorch();else void openTileApp(name);}}/>;
   };
  const noteRow=(n:WaNote)=><TouchableOpacity key={n.key} style={styles.note} onPress={()=>twoTap('notification:'+n.key,n.sender||n.appName||'Notificación',()=>{if(WHATSAPP_PKGS.includes(n.packageName))void openWhatsApp(n.packageName);else void openPackages([n.packageName]);})}><Text style={{color:fg,fontWeight:'900',fontSize:Math.max(16,font-6)}} numberOfLines={1}>{n.sender||n.appName||'Notificación'}</Text><Text style={{color:muted,fontSize:12,fontWeight:'800'}}>{n.appName||n.packageName}</Text><Text style={{color:muted}} numberOfLines={2}>{n.text}</Text><Text style={{color:muted,fontSize:12}}>{new Date(n.time).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</Text></TouchableOpacity>;
  const whatsappNotes=notes.filter(n=>WHATSAPP_PKGS.includes(n.packageName));
@@ -226,6 +268,12 @@ export default function App(){
     <Text style={[styles.section,{color:fg}]}>ENLACES RÁPIDOS</Text>{consultPhone.trim()||consultUrl.trim()?<TouchableOpacity style={[styles.card,{backgroundColor:card}]} onPress={()=>twoTap('consult-service','Abrir servicio de consulta',()=>{const target=consultUrl.trim()||`tel:${consultPhone.replace(/[^+0-9]/g,'')}`;Linking.openURL(target).catch(()=>Alert.alert('Servicio de consulta','No se pudo abrir el contacto configurado.'));})}><Text style={{color:fg,fontSize:font,fontWeight:'900'}}>{consultName.trim()||'SERVICIO DE CONSULTA'}  ↗</Text><Text style={{color:muted}}>{consultPhone}</Text></TouchableOpacity>:null}{quickLinks.map((url,i)=>url.trim()?<TouchableOpacity key={i} style={[styles.card,{backgroundColor:card}]} onPress={()=>twoTap('quick-link:'+i,'Abrir enlace rápido '+(i+1),()=>Linking.openURL(url.trim()).catch(()=>Alert.alert('Enlace','No se pudo abrir este enlace.')))}><Text style={{color:fg,fontSize:font,fontWeight:'800'}}>ENLACE {i+1}  ↗</Text><Text style={{color:muted}} numberOfLines={1}>{url}</Text></TouchableOpacity>:null)}
    </ScrollView>
    <ScrollView style={{width}} contentContainerStyle={{padding:12,flexGrow:1}}>
+    {title('CONTACTOS')}
+    <View style={styles.row}>
+     <TouchableOpacity style={[styles.action,{backgroundColor:contactsTab==='all'?'#16834A':'#687582'}]} onPress={()=>setContactsTab('all')}><Text style={styles.white}>TODOS</Text></TouchableOpacity>
+     <TouchableOpacity style={[styles.action,{backgroundColor:contactsTab==='emergency'?'#16834A':'#687582'}]} onPress={()=>setContactsTab('emergency')}><Text style={styles.white}>EMERGENCIA</Text></TouchableOpacity>
+    </View>
+    {contactsTab==='all'?<FullContacts contacts={contacts} loading={contactsLoading} error={contactsError} onReload={loadContacts} onCall={callContact} onAddEmergency={addToEmergency} onAddNew={addNewContact} onOpenContact={openContactDetail} fontSize={font}/>:<>
     {title('CONTACTOS DE EMERGENCIA')}
     <Text style={{color:muted,fontSize:Math.max(18,font-5),fontWeight:'900',marginBottom:10}}>Toca una vez para escuchar. Toca otra vez el mismo botón para llamar o enviar un mensaje. Hasta 20 personas.</Text>
     {contactsLoading?<ActivityIndicator size="large" color="#1976D2"/>:null}
@@ -249,7 +297,7 @@ export default function App(){
      </View>)}
     </ScrollView>
 
-    <TouchableOpacity style={[styles.refresh,{marginTop:12}]} onPress={()=>twoTap('refresh-contacts','Actualizar agenda de contactos',loadContacts)}><Text style={styles.white}>ACTUALIZAR AGENDA</Text></TouchableOpacity>
+    <TouchableOpacity style={[styles.refresh,{marginTop:12}]} onPress={()=>twoTap('refresh-contacts','Actualizar agenda de contactos',loadContacts)}><Text style={styles.white}>ACTUALIZAR AGENDA</Text></TouchableOpacity></>}
    </ScrollView>
    <ScrollView style={{width}} contentContainerStyle={{padding:16}}>{title('NOTIFICACIONES')}
     <Text style={{color:muted,marginBottom:12}}>Avisos recientes de WhatsApp, SMS, llamadas perdidas, Messenger y otras aplicaciones.</Text>
@@ -379,6 +427,12 @@ export default function App(){
   <Modal visible={importVisible} transparent animationType="slide" onRequestClose={()=>setImportVisible(false)}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card,maxHeight:'88%'}]}><Text style={[styles.title,{color:fg,fontSize:22}]}>IMPORTAR RESPALDO</Text><Text style={{color:muted}}>Pega aquí el contenido del archivo JSON exportado desde FerOs.</Text><TextInput value={importJson} onChangeText={setImportJson} multiline style={[styles.input,{height:220,textAlignVertical:'top'}]} placeholder='{"version":1,...}'/><View style={styles.row}><TouchableOpacity style={[styles.action,{backgroundColor:'#687582'}]} onPress={()=>setImportVisible(false)}><Text style={styles.white}>CANCELAR</Text></TouchableOpacity><TouchableOpacity style={styles.action} onPress={()=>{try{const v=JSON.parse(importJson);if(v.version!==1)throw new Error('Versión no compatible');if(Array.isArray(v.channels))setChannels(Array.from({length:MAX_CHANNELS},(_,i)=>v.channels[i]||''));if(typeof v.font==='number')setFont(v.font);if(typeof v.contrast==='boolean')setContrast(v.contrast);if(typeof v.voice==='boolean')setVoice(v.voice);if(typeof v.singleTap==='boolean')setSingleTap(v.singleTap);if(Array.isArray(v.quickLinks))setQuickLinks(Array.from({length:QUICK_LINKS},(_,i)=>v.quickLinks[i]||''));if(Array.isArray(v.homeOrder))setHomeOrder(v.homeOrder);if(Array.isArray(v.emergencySlots))setEmergencySlots(Array.from({length:20},(_,i)=>v.emergencySlots[i]||null));if(v.tileSizes&&typeof v.tileSizes==='object')setTileSizes(v.tileSizes);if(v.appAliases&&typeof v.appAliases==='object')setAppAliases(v.appAliases);if(v.appColors&&typeof v.appColors==='object')setAppColors(v.appColors);if(v.appMap&&typeof v.appMap==='object')setAppMap(v.appMap);if(Array.isArray(v.visibleApps))setVisibleApps(v.visibleApps);if(Array.isArray(v.extraHomeApps))setExtraHomeApps(v.extraHomeApps);if(typeof v.endpoint==='string')setEndpoint(v.endpoint);if(typeof v.anon==='string')setAnon(v.anon);if(typeof v.consultName==='string')setConsultName(v.consultName);if(typeof v.consultPhone==='string')setConsultPhone(v.consultPhone);if(typeof v.consultUrl==='string')setConsultUrl(v.consultUrl);setImportVisible(false);Alert.alert('Respaldo importado','La configuración se guardó en este teléfono.');}catch(e){Alert.alert('JSON no válido',e instanceof Error?e.message:'No se pudo importar el archivo.');}}}><Text style={styles.white}>IMPORTAR</Text></TouchableOpacity></View></View></View></Modal>
   <Modal visible={pickFor!==null} transparent animationType="slide" onRequestClose={()=>setPickFor(null)}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card,maxHeight:'88%'}]}><Text style={[styles.title,{color:fg,fontSize:22}]}>ELEGIR APP PARA {pickFor}</Text><TextInput value={appSearch} onChangeText={setAppSearch} placeholder="Buscar aplicación" style={styles.input}/>{apps.length===0?<Text style={{color:muted,marginTop:12}}>No se pudo leer la lista de aplicaciones.</Text>:null}<ScrollView style={{marginTop:8}}>{apps.filter(a=>!appSearch.trim()||a.label.toLocaleLowerCase('es-MX').includes(appSearch.trim().toLocaleLowerCase('es-MX'))).map(a=><TouchableOpacity key={a.packageName} style={styles.appRow} onPress={()=>twoTap('choose-installed:'+a.packageName,'Seleccionar '+a.label,()=>{if(pickFor)setAppMap(old=>({...old,[pickFor]:a.packageName}));setPickFor(null);setAppSearch('');})}>{a.icon?<Image source={{uri:`data:image/png;base64,${a.icon}`}} style={styles.appIconSmall}/>:<View style={styles.appIconSmall}/>}<Text style={{color:fg,fontSize:18,fontWeight:'800',flex:1}} numberOfLines={1}>{a.label}</Text></TouchableOpacity>)}</ScrollView><View style={styles.row}><TouchableOpacity style={[styles.action,{backgroundColor:'#687582'}]} onPress={()=>twoTap('close-app-picker','Cerrar selector de aplicaciones',()=>setPickFor(null))}><Text style={styles.white}>CANCELAR</Text></TouchableOpacity><TouchableOpacity style={styles.action} onPress={()=>twoTap('automatic-app','Usar aplicación automática',()=>{if(pickFor)setAppMap(old=>{const n={...old};delete n[pickFor];return n;});setPickFor(null);})}><Text style={styles.white}>AUTOMÁTICA</Text></TouchableOpacity></View></View></View></Modal>
   <Modal visible={allAppsVisible} transparent animationType="slide" onRequestClose={()=>setAllAppsVisible(false)}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card,maxHeight:'92%'}]}><Text style={[styles.title,{color:fg,fontSize:25}]}>TODAS LAS APLICACIONES</Text><TextInput value={appSearch} onChangeText={setAppSearch} placeholder="Buscar por nombre" style={styles.input}/><ScrollView keyboardShouldPersistTaps="handled"><Text style={{color:fg,fontSize:18,fontWeight:"900",marginVertical:10}}>FUNCIONES DE FEROS ABUES</Text><View style={styles.grid}>{APPS.filter(a=>!appSearch.trim()||a[0].toLocaleLowerCase("es-MX").includes(appSearch.trim().toLocaleLowerCase("es-MX"))).map((a,i)=>tile(a[0],a[1],i))}</View><Text style={{color:fg,fontSize:18,fontWeight:"900",marginVertical:10}}>APLICACIONES INSTALADAS</Text>{apps.filter(a=>!appSearch.trim()||a.label.toLocaleLowerCase('es-MX').includes(appSearch.trim().toLocaleLowerCase('es-MX'))||(appAliases[a.packageName]||'').toLocaleLowerCase('es-MX').includes(appSearch.trim().toLocaleLowerCase('es-MX'))).sort((a,b)=>(appAliases[a.packageName]||a.label).localeCompare(appAliases[b.packageName]||b.label,'es')).map(a=><View key={a.packageName} style={styles.appRow}>{a.icon?<Image source={{uri:'data:image/png;base64,'+a.icon}} style={styles.appIconSmall}/>:<View style={styles.appIconSmall}/>}<TouchableOpacity style={{flex:1}} onPress={()=>{setAllAppsVisible(false);const label=appAliases[a.packageName]||a.label;if(voice)say(label);if(Launcher?.speakAndOpenApp)void Launcher.speakAndOpenApp(label,a.packageName).catch(()=>openPackages([a.packageName]));else void openPackages([a.packageName]);}}><Text style={{color:fg,fontSize:20,fontWeight:'900'}}>{appAliases[a.packageName]||a.label}</Text><Text style={{color:muted,fontSize:12}}>{a.label}</Text></TouchableOpacity><TouchableOpacity style={styles.edit} onPress={()=>{setAliasPackage(a.packageName);setAliasDraft(appAliases[a.packageName]||a.label);}}><Text style={styles.white}>NOMBRE</Text></TouchableOpacity><TouchableOpacity style={[styles.edit,{backgroundColor:extraHomeApps.includes(a.packageName)?'#16834A':'#687582'}]} onPress={()=>setExtraHomeApps(old=>old.includes(a.packageName)?old.filter(x=>x!==a.packageName):[...old,a.packageName])}><Text style={styles.white}>{extraHomeApps.includes(a.packageName)?'INICIO ✓':'A INICIO'}</Text></TouchableOpacity></View>)}</ScrollView><TouchableOpacity style={styles.action} onPress={()=>setAllAppsVisible(false)}><Text style={styles.white}>CERRAR</Text></TouchableOpacity></View></View></Modal>
+  <Modal visible={phoneVisible} animationType="slide" onRequestClose={()=>setPhoneVisible(false)}>
+   <View style={{flex:1,backgroundColor:'#EEF5FA',paddingTop:insets.top+8}}>
+    <View style={{flexDirection:'row',alignItems:'center',padding:12,backgroundColor:'#DCEEFF'}}><TouchableOpacity onPress={()=>setPhoneVisible(false)} style={{padding:12,backgroundColor:'#315D86',borderRadius:12}}><Text style={{color:'#FFF',fontSize:18,fontWeight:'900'}}>← VOLVER</Text></TouchableOpacity><Text style={{fontSize:22,fontWeight:'900',color:'#17354B',marginLeft:14}}>TELÉFONO</Text></View>
+    <PhoneDialer contacts={contacts} callLog={callLog} callLogLoading={callLogLoading} callLogPermission={callLogPermission} onLoadCallLog={loadCallLog} onCall={phone=>{setPhoneVisible(false);void callContact(phone);}} onOpenSystemDialer={openSystemDialer} onClose={()=>setPhoneVisible(false)} fontSize={font}/>
+   </View>
+  </Modal>
   <Modal visible={activeFeature!==null} animationType="slide" onRequestClose={()=>setActiveFeature(null)}>
    <View style={{flex:1,backgroundColor:'#EEF5FA',paddingTop:insets.top+8}}>
     <View style={{flexDirection:'row',alignItems:'center',padding:12,backgroundColor:'#DCEEFF'}}><TouchableOpacity onPress={()=>setActiveFeature(null)} style={{padding:12,backgroundColor:'#315D86',borderRadius:12}}><Text style={{color:'#FFF',fontSize:18,fontWeight:'900'}}>← VOLVER</Text></TouchableOpacity><Text style={{fontSize:22,fontWeight:'900',color:'#17354B',marginLeft:14}}>{activeFeature==='medicine'?'MEDICINAS Y CITAS':activeFeature==='shopping'?'LISTA DE COMPRAS':'GALERÍA DE FOTOS'}</Text></View>

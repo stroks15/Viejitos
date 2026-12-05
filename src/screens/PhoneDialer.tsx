@@ -1,0 +1,199 @@
+import React,{useMemo,useState} from 'react';
+import {ActivityIndicator,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+
+export type CallLogEntry={number:string;name:string;type:string;date:number;duration:number};
+export type PhoneContact={id:string;name:string;photoUri?:string;phoneNumbers:string[]};
+
+type Props={
+ contacts:PhoneContact[];
+ callLog:CallLogEntry[];
+ callLogLoading:boolean;
+ callLogPermission:boolean;
+ onLoadCallLog:()=>void;
+ onCall:(phone:string)=>void;
+ onOpenSystemDialer:()=>void;
+ onClose:()=>void;
+ fontSize:number;
+};
+
+const TYPE_LABEL:Record<string,{label:string;color:string}>={
+ entrante:{label:'↓ ENTRANTE',color:'#16834A'},
+ saliente:{label:'↑ SALIENTE',color:'#1769AA'},
+ perdida:{label:'✕ PERDIDA',color:'#C62828'},
+ rechazada:{label:'⊘ RECHAZADA',color:'#C62828'},
+ bloqueada:{label:'⛔ BLOQUEADA',color:'#C62828'},
+ otro:{label:'• LLAMADA',color:'#536170'},
+};
+
+const KEYS:[string,string][]=[['1',''],['2','ABC'],['3','DEF'],['4','GHI'],['5','JKL'],['6','MNO'],['7','PQRS'],['8','TUV'],['9','WXYZ'],['*',''],['0','+'],['#','']];
+
+const digitsOnly=(s:string)=>s.replace(/\D/g,'');
+
+const formatDuration=(seconds:number)=>{
+ if(!seconds||seconds<=0)return '';
+ const m=Math.floor(seconds/60),s=seconds%60;
+ return m>0?`${m}:${String(s).padStart(2,'0')} min`:`${s} seg`;
+};
+
+const formatDate=(ms:number)=>{
+ if(!ms)return '';
+ const d=new Date(ms);
+ return d.toLocaleDateString('es-MX',{day:'numeric',month:'short'})+' · '+d.toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'});
+};
+
+export default function PhoneDialer({contacts,callLog,callLogLoading,callLogPermission,onLoadCallLog,onCall,onOpenSystemDialer,onClose,fontSize}:Props){
+ const [tab,setTab]=useState<'teclado'|'recientes'|'contactos'>('teclado');
+ const [dialed,setDialed]=useState('');
+ const [filter,setFilter]=useState<'todas'|'perdidas'|'entrantes'|'salientes'>('todas');
+ const [search,setSearch]=useState('');
+
+ const match=useMemo(()=>{
+  const d=digitsOnly(dialed);
+  if(d.length<3)return null;
+  return contacts.find(c=>c.phoneNumbers.some(p=>{const pd=digitsOnly(p);return pd.endsWith(d)||(d.length>=7&&pd.includes(d));}))||null;
+ },[dialed,contacts]);
+
+ const filteredLog=useMemo(()=>{
+  if(filter==='todas')return callLog;
+  if(filter==='perdidas')return callLog.filter(e=>e.type==='perdida'||e.type==='rechazada');
+  if(filter==='entrantes')return callLog.filter(e=>e.type==='entrante');
+  return callLog.filter(e=>e.type==='saliente');
+ },[callLog,filter]);
+
+ const filteredContacts=useMemo(()=>{
+  const q=search.trim().toLocaleLowerCase('es-MX');
+  if(!q)return contacts;
+  return contacts.filter(c=>c.name.toLocaleLowerCase('es-MX').includes(q)||c.phoneNumbers.some(p=>p.toLowerCase().includes(q)));
+ },[contacts,search]);
+
+ const pressKey=(key:string)=>setDialed(v=>(v+key).slice(0,15));
+
+ const tabButton=(id:'teclado'|'recientes'|'contactos',label:string)=>(
+  <TouchableOpacity key={id} style={[s.tab,tab===id?s.tabActive:null]} onPress={()=>setTab(id)}>
+   <Text style={[s.tabText,tab===id?s.tabTextActive:null]}>{label}</Text>
+  </TouchableOpacity>
+ );
+
+ return <View style={s.root}>
+  <View style={s.tabs}>{tabButton('teclado','TECLADO')}{tabButton('recientes','RECIENTES')}{tabButton('contactos','CONTACTOS')}</View>
+  {tab==='teclado'?<ScrollView contentContainerStyle={s.teclado}>
+   <View style={s.display}>
+    <Text style={s.number} numberOfLines={1}>{dialed||'Marca un número'}</Text>
+    <Text style={s.match}>{match?match.name:''}</Text>
+   </View>
+   <View style={s.keys}>
+    {KEYS.map(([key,letters])=>(
+     <TouchableOpacity key={key} style={s.key} onPress={()=>pressKey(key)} accessibilityLabel={'Tecla '+key}>
+      <Text style={s.keyDigit}>{key}</Text>
+      {letters?<Text style={s.keyLetters}>{letters}</Text>:null}
+     </TouchableOpacity>
+    ))}
+   </View>
+   <View style={s.keyRow}>
+    <TouchableOpacity style={[s.actionBtn,{backgroundColor:'#687582'}]} onPress={()=>setDialed(v=>v.slice(0,-1))} disabled={!dialed}>
+     <Text style={s.actionText}>⌫ BORRAR</Text>
+    </TouchableOpacity>
+    <TouchableOpacity style={[s.actionBtn,{backgroundColor:dialed?'#16834A':'#9AA7B4'}]} onPress={()=>{if(dialed)onCall(dialed);}} disabled={!dialed}>
+     <Text style={s.actionText}>☎ LLAMAR</Text>
+    </TouchableOpacity>
+   </View>
+   <Text style={s.hint}>Toca un dígito para marcar. Si el número es de un contacto guardado, verás su nombre arriba.</Text>
+  </ScrollView>:null}
+  {tab==='recientes'?<ScrollView contentContainerStyle={s.list}>
+   <View style={s.filters}>
+    {(['todas','perdidas','entrantes','salientes'] as const).map(f=>(
+     <TouchableOpacity key={f} style={[s.filter,filter===f?s.filterActive:null]} onPress={()=>setFilter(f)}>
+      <Text style={[s.filterText,filter===f?s.filterTextActive:null]}>{f.toUpperCase()}</Text>
+     </TouchableOpacity>
+    ))}
+   </View>
+   <TouchableOpacity style={s.refreshBtn} onPress={onLoadCallLog}><Text style={s.refreshText}>↻ ACTUALIZAR</Text></TouchableOpacity>
+   {!callLogPermission?<View style={s.notice}><Text style={s.noticeText}>FerOs necesita permiso para mostrar el historial de llamadas.</Text><TouchableOpacity style={s.refreshBtn} onPress={onLoadCallLog}><Text style={s.refreshText}>DAR PERMISO</Text></TouchableOpacity></View>
+   :callLogLoading?<ActivityIndicator size="large" color="#1976D2"/>
+   :filteredLog.length===0?<Text style={s.empty}>No hay llamadas {filter==='todas'?'registradas':filter}.</Text>
+   :filteredLog.map((entry,i)=>{
+    const t=TYPE_LABEL[entry.type]||TYPE_LABEL.otro;
+    return <View key={entry.number+'-'+entry.date+'-'+i} style={s.logRow}>
+     <TouchableOpacity style={{flex:1}} onPress={()=>onCall(entry.number)}>
+      <Text style={[s.logName,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{entry.name||entry.number}</Text>
+      <Text style={{color:t.color,fontWeight:'900',fontSize:15}}>{t.label}{entry.duration>0?` · ${formatDuration(entry.duration)}`:''}</Text>
+      <Text style={{color:'#536170',fontSize:15}}>{formatDate(entry.date)}</Text>
+      <Text style={{color:'#16834A',fontWeight:'900',fontSize:15,marginTop:4}}>Toca para devolver la llamada</Text>
+     </TouchableOpacity>
+     <TouchableOpacity style={s.toDialer} onPress={()=>{setDialed(entry.number);setTab('teclado');}}>
+      <Text style={s.toDialerText}>⌨{'\n'}AL TECLADO</Text>
+     </TouchableOpacity>
+    </View>;
+   })}
+  </ScrollView>:null}
+  {tab==='contactos'?<ScrollView contentContainerStyle={s.list}>
+   <TextInput value={search} onChangeText={setSearch} placeholder="Buscar por nombre o número" style={s.input}/>
+   <Text style={s.count}>{filteredContacts.length} contactos</Text>
+   {filteredContacts.length===0?<Text style={s.empty}>No se encontró ningún contacto con esa búsqueda.</Text>:null}
+   {filteredContacts.map(c=>{
+    const phone=c.phoneNumbers[0]||'';
+    return <TouchableOpacity key={c.id} style={s.contactRow} onPress={()=>{if(phone)onCall(phone);}} disabled={!phone}>
+     <View style={s.avatar}><Text style={s.initial}>{c.name?.[0]?.toUpperCase()||'?'}</Text></View>
+     <View style={{flex:1}}>
+      <Text style={[s.logName,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{c.name}</Text>
+      <Text style={{color:'#536170',fontSize:16}}>{phone||'Sin teléfono'}</Text>
+     </View>
+     <Text style={s.callBadge}>☎ LLAMAR</Text>
+    </TouchableOpacity>;
+   })}
+  </ScrollView>:null}
+  <View style={s.footer}>
+   <TouchableOpacity style={s.systemBtn} onPress={onOpenSystemDialer}>
+    <Text style={s.systemText}>📞 ABRIR TELÉFONO DEL SISTEMA</Text>
+   </TouchableOpacity>
+   <TouchableOpacity style={s.closeBtn} onPress={onClose}><Text style={s.closeText}>← VOLVER A INICIO</Text></TouchableOpacity>
+  </View>
+ </View>;
+}
+
+const s=StyleSheet.create({
+ root:{flex:1,backgroundColor:'#EEF5FA'},
+ tabs:{flexDirection:'row',gap:8,padding:12},
+ tab:{flex:1,paddingVertical:14,borderRadius:12,backgroundColor:'#FFF',alignItems:'center',borderWidth:2,borderColor:'#AAB5C0'},
+ tabActive:{backgroundColor:'#245C91',borderColor:'#245C91'},
+ tabText:{fontWeight:'900',fontSize:17,color:'#245C91'},
+ tabTextActive:{color:'#FFF'},
+ teclado:{padding:12,paddingBottom:24},
+ display:{backgroundColor:'#FFF',borderRadius:16,padding:16,minHeight:96,justifyContent:'center',marginBottom:12},
+ number:{fontSize:34,fontWeight:'900',color:'#17212B'},
+ match:{fontSize:20,fontWeight:'900',color:'#16834A',marginTop:4},
+ keys:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:10},
+ key:{width:'31%',height:74,borderRadius:16,backgroundColor:'#FFF',alignItems:'center',justifyContent:'center',borderWidth:2,borderColor:'#DCE3EA'},
+ keyDigit:{fontSize:32,fontWeight:'900',color:'#17212B'},
+ keyLetters:{fontSize:11,fontWeight:'900',color:'#536170',letterSpacing:2},
+ keyRow:{flexDirection:'row',gap:10,marginTop:12},
+ actionBtn:{flex:1,paddingVertical:18,borderRadius:14,alignItems:'center'},
+ actionText:{color:'#FFF',fontWeight:'900',fontSize:19},
+ hint:{color:'#536170',fontSize:15,textAlign:'center',marginTop:14,fontWeight:'700'},
+ list:{padding:12,paddingBottom:24},
+ filters:{flexDirection:'row',flexWrap:'wrap',gap:8,marginBottom:10},
+ filter:{paddingVertical:10,paddingHorizontal:14,borderRadius:20,backgroundColor:'#FFF',borderWidth:2,borderColor:'#AAB5C0'},
+ filterActive:{backgroundColor:'#245C91',borderColor:'#245C91'},
+ filterText:{fontWeight:'900',fontSize:14,color:'#245C91'},
+ filterTextActive:{color:'#FFF'},
+ refreshBtn:{backgroundColor:'#245C91',padding:14,borderRadius:12,alignItems:'center',marginBottom:12},
+ refreshText:{color:'#FFF',fontWeight:'900',fontSize:17},
+ notice:{backgroundColor:'#FFF',borderRadius:14,padding:16,marginBottom:12},
+ noticeText:{color:'#17212B',fontWeight:'800',fontSize:18,marginBottom:12},
+ empty:{color:'#536170',fontSize:18,fontWeight:'800',textAlign:'center',marginTop:24},
+ logRow:{backgroundColor:'#FFF',borderRadius:14,padding:14,marginBottom:10,flexDirection:'row',alignItems:'center',gap:10},
+ logName:{fontWeight:'900',color:'#17212B'},
+ toDialer:{backgroundColor:'#DCEEFF',borderRadius:10,paddingVertical:10,paddingHorizontal:12,alignItems:'center'},
+ toDialerText:{color:'#245C91',fontWeight:'900',fontSize:13,textAlign:'center'},
+ input:{borderWidth:1,borderColor:'#AAB5C0',borderRadius:10,padding:12,fontSize:17,backgroundColor:'#FFF',color:'#17212B',marginBottom:8},
+ count:{color:'#536170',fontWeight:'900',fontSize:16,marginBottom:8},
+ contactRow:{backgroundColor:'#FFF',borderRadius:14,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',gap:12},
+ avatar:{width:56,height:56,borderRadius:28,backgroundColor:'#526B8A',alignItems:'center',justifyContent:'center'},
+ initial:{fontSize:26,fontWeight:'900',color:'#FFF'},
+ callBadge:{color:'#16834A',fontWeight:'900',fontSize:14},
+ footer:{padding:12,paddingBottom:16,backgroundColor:'#DCEEFF'},
+ systemBtn:{backgroundColor:'#245C91',padding:16,borderRadius:14,alignItems:'center',marginBottom:10},
+ systemText:{color:'#FFF',fontWeight:'900',fontSize:18},
+ closeBtn:{alignItems:'center',padding:8},
+ closeText:{color:'#245C91',fontWeight:'900',fontSize:17},
+});

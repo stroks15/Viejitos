@@ -1,6 +1,8 @@
 package com.viejitos
 
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract
+import android.net.Uri
 import android.app.Activity
 import android.content.Intent
 import com.facebook.react.bridge.ActivityEventListener
@@ -82,6 +84,31 @@ class ContactsModule(private val context: ReactApplicationContext) :
       pickerPromise = null
       promise.reject("CONTACT_PICK_FAILED", "No se pudo abrir la agenda del teléfono.", error)
     }
+  }
+
+  /** Abre el formulario del sistema para agregar un contacto nuevo.
+   *  Resuelve false si no hay una app de agenda que lo atienda. */
+  @ReactMethod
+  fun addContact(promise: Promise) {
+    try {
+      val intent = Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (intent.resolveActivity(context.packageManager) == null) { promise.resolve(false); return }
+      context.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.resolve(false) }
+  }
+
+  /** Abre la ficha de un contacto en la agenda del sistema. */
+  @ReactMethod
+  fun openContact(contactId: String, promise: Promise) {
+    try {
+      val uri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, contactId)
+      val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (intent.resolveActivity(context.packageManager) == null) { promise.resolve(false); return }
+      context.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.resolve(false) }
   }
 
   private class Entry(val id: String, val name: String, val photo: String?) {
