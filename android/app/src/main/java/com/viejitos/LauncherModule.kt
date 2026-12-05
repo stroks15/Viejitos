@@ -266,6 +266,35 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
     }
   }
 
+  /** Busca una app de teléfono distinta de FerOs: cuando FerOs es el dialer
+   *  predeterminado, un ACTION_DIAL genérico se resolvería a la propia FerOs
+   *  y reabriría el launcher sin mostrar ningún teclado. Devuelve null si
+   *  solo está FerOs, para que JS use el marcador interno. */
+  @Suppress("DEPRECATION")
+  private fun resolveSystemDialerIntent(): Intent? {
+    return try {
+      val probe = Intent(Intent.ACTION_DIAL)
+      val matches = ctx.packageManager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+      val other = matches.firstOrNull { it.activityInfo.packageName != ctx.packageName } ?: return null
+      Intent(Intent.ACTION_DIAL).apply {
+        setClassName(other.activityInfo.packageName, other.activityInfo.name)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    } catch (_: Exception) { null }
+  }
+
+  /** Abre la app de teléfono del sistema (nunca la propia FerOs). Resuelve
+   *  false si no hay otra app de teléfono instalada. */
+  @ReactMethod
+  fun openSystemDialer(promise: Promise) {
+    try {
+      val intent = resolveSystemDialerIntent()
+      if (intent == null) { promise.resolve(false); return }
+      ctx.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.resolve(false) }
+  }
+
   /** Abre la app predeterminada de una categoría: MESSAGING, CALCULATOR, CAMERA, DIALER, MUSIC. */
   @ReactMethod
   fun openCategory(category: String, promise: Promise) {
@@ -276,7 +305,7 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
         "MUSIC" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
         // INTENT_ACTION_STILL_IMAGE_CAMERA no exige el permiso CAMERA (ACTION_IMAGE_CAPTURE sí falla si está declarado y denegado).
         "CAMERA" -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-        "DIALER" -> Intent(Intent.ACTION_DIAL)
+        "DIALER" -> resolveSystemDialerIntent()
         else -> null
       }
       if (intent == null) {
@@ -390,6 +419,54 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
       promise.resolve(result)
     } catch (e: SecurityException) { promise.resolve(Arguments.createArray()) }
       catch (e: Exception) { promise.reject("MISSED_CALLS_FAILED", "No se pudieron consultar las llamadas perdidas.", e) }
+  }
+
+  /** Historial completo de llamadas (entrantes, salientes, perdidas,
+   *  rechazadas y bloqueadas), las más recientes primero. Sin READ_CALL_LOG
+   *  devuelve una lista vacía, sin crashear. */
+  @ReactMethod
+  fun getCallLog(limit: Int, promise: Promise) {
+    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+      promise.resolve(Arguments.createArray())
+      return
+    }
+    try {
+      val max = limit.coerceIn(1, 200)
+      val projection = arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION)
+      val result = Arguments.createArray()
+      ctx.contentResolver.query(CallLog.Calls.CONTENT_URI, projection, null, null,
+        "${CallLog.Calls.DATE} DESC")?.use { cursor ->
+        val numberIndex = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+        val nameIndex = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
+        val typeIndex = cursor.getColumnIndex(CallLog.Calls.TYPE)
+        val dateIndex = cursor.getColumnIndex(CallLog.Calls.DATE)
+        val durationIndex = cursor.getColumnIndex(CallLog.Calls.DURATION)
+        var count = 0
+        while (cursor.moveToNext() && count < max) {
+          val number = if (numberIndex >= 0) cursor.getString(numberIndex).orEmpty() else ""
+          if (number.isBlank()) continue
+          val typeInt = if (typeIndex >= 0) cursor.getInt(typeIndex) else 0
+          val type = when (typeInt) {
+            CallLog.Calls.INCOMING_TYPE -> "entrante"
+            CallLog.Calls.OUTGOING_TYPE -> "saliente"
+            CallLog.Calls.MISSED_TYPE -> "perdida"
+            CallLog.Calls.REJECTED_TYPE -> "rechazada"
+            CallLog.Calls.BLOCKED_TYPE -> "bloqueada"
+            else -> "otro"
+          }
+          val map = Arguments.createMap()
+          map.putString("number", number)
+          map.putString("name", if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else "")
+          map.putString("type", type)
+          map.putDouble("date", if (dateIndex >= 0) cursor.getLong(dateIndex).toDouble() else 0.0)
+          map.putInt("duration", if (durationIndex >= 0) cursor.getInt(durationIndex) else 0)
+          result.pushMap(map)
+          count++
+        }
+      }
+      promise.resolve(result)
+    } catch (e: SecurityException) { promise.resolve(Arguments.createArray()) }
+      catch (e: Exception) { promise.reject("CALL_LOG_FAILED", "No se pudo leer el historial de llamadas.", e) }
   }
 
   @ReactMethod
