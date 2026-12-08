@@ -7,15 +7,18 @@ Launcher vertical (HOME) para adultos mayores: letra grande, alto contraste y bo
 ## Pantallas
 
 1. **Inicio:** reloj y fecha, botón de WhatsApp, últimas notificaciones, accesos grandes a aplicaciones reales (con icono) y enlaces rápidos.
-2. **Contactos de emergencia:** 20 espacios persistentes, cuatro por página en cinco páginas verticales; selector nativo de Android, nombre/foto cuando está disponible y acción configurable para llamada telefónica, WhatsApp, SMS o mensaje WhatsApp. La agenda de respaldo permite elegir un contacto si el selector del fabricante no funciona.
+2. **Contactos:** selector **TODOS | EMERGENCIA**. En TODOS se muestra la agenda completa (buscador por nombre o número, foto o inicial, contador, ficha con LLAMAR / WHATSAPP / SMS / AGREGAR A EMERGENCIA / VER EN AGENDA DEL SISTEMA y botón ＋ AGREGAR CONTACTO NUEVO que abre el formulario del sistema). En EMERGENCIA quedan los 20 espacios persistentes, cuatro por página en cinco páginas verticales; selector nativo de Android, nombre/foto cuando está disponible y acción configurable para llamada telefónica, WhatsApp, SMS o mensaje WhatsApp. La agenda de respaldo permite elegir un contacto si el selector del fabricante no funciona. El botón SOS sigue llamando al primer contacto de emergencia.
+   **Teléfono (botón LLAMAR en Inicio):** marcador interno a pantalla completa con pestañas TECLADO | RECIENTES | CONTACTOS. El teclado es de un toque por dígito, muestra el nombre del contacto que coincide con el número y el botón verde LLAMAR. Recientes muestra el historial completo (entrantes, salientes, perdidas y rechazadas) con fecha, hora y duración, filtros TODAS / PERDIDAS / ENTRANTES / SALIENTES, botón ACTUALIZAR, tocar para devolver la llamada y botón ⌨ AL TECLADO para llevar el número al marcador. Abajo está el escape ABRIR TELÉFONO DEL SISTEMA, que abre la app de teléfono del sistema y nunca la propia FerOs.
+
+   Antes, LLAMAR no abría ningún teclado: el botón lanzaba `ACTION_DIAL` sin datos y, como FerOs es la app de teléfono predeterminada (`ROLE_DIALER`), Android resolvía ese intent a la propia FerOs y solo se reabría el launcher. Ahora el marcador vive dentro de FerOs y el nativo `openCategory("DIALER")` / `openSystemDialer()` excluye el propio paquete al resolver el intent; si no hay otra app de teléfono, devuelve `false` y se usa el marcador interno.
 3. **WhatsApp:** abrir WhatsApp y ver en vivo las notificaciones de `com.whatsapp` / `com.whatsapp.w4b` (requiere activar el acceso a notificaciones).
 4. **Videos:** tres espacios **＋** para canales de YouTube (tres videos recientes por canal) mediante la función `youtube-feed` de Supabase.
 5. **Configuración:** conexión de YouTube, enlaces rápidos, servicio de consulta, aplicaciones visibles, **aplicación asignada a cada botón**, tamaño de letra, voz y alto contraste.
 
 ## Módulos nativos (`android/app/src/main/java/com/viejitos/`)
 
-- `ContactsModule` / `ContactsPackage`: lectura de agenda y selector nativo Android (`ACTION_PICK`) con devolución asíncrona del contacto seleccionado.
-- `LauncherModule` / `LauncherPackage`: apps instaladas (+ iconos Base64), abrir apps y categorías, llamada directa (`ACTION_CALL` con fallback `ACTION_DIAL`), linterna (`CameraManager.setTorchMode`), acceso a notificaciones, márgenes seguros.
+- `ContactsModule` / `ContactsPackage`: lectura de agenda y selector nativo Android (`ACTION_PICK`) con devolución asíncrona del contacto seleccionado; `addContact()` abre el formulario del sistema (`ACTION_INSERT`) y `openContact(id)` abre la ficha del contacto en la agenda del sistema.
+- `LauncherModule` / `LauncherPackage`: apps instaladas (+ iconos Base64), abrir apps y categorías, llamada directa (`ACTION_CALL` con fallback `ACTION_DIAL`), linterna (`CameraManager.setTorchMode`), acceso a notificaciones, márgenes seguros. `getCallLog(limit)` lee el historial completo de `CallLog.Calls` (entrante/saliente/perdida/rechazada/bloqueada, fecha y duración); sin `READ_CALL_LOG` devuelve lista vacía. `openSystemDialer()` abre la app de teléfono del sistema excluyendo a FerOs.
 - `WhatsAppNotificationService`: `NotificationListenerService` que guarda las últimas 30 notificaciones y las envía a JS (`WhatsAppNotification`).
 - Ambos paquetes están registrados en `MainApplication.kt`.
 
@@ -60,3 +63,7 @@ No subas `feros.keystore` al repositorio. Esta clave no es de publicación para 
 - La APK de CI usa firma debug si no se configuran los secretos de firma; para actualizar sobre una instalación previa se necesita conservar la misma clave privada.
 
 Funciones aún no implementadas: radio FM propia y `ROLE_DIALER` como aplicación de teléfono predeterminada.
+
+## Radio sin FM
+
+Si el teléfono no tiene aplicación de radio FM, el botón RADIO no se queda en un aviso vacío: ofrece buscar radio en vivo en internet (se abre fuera de FerOs, en YouTube) o elegir una aplicación instalada en Ajustes → Aplicaciones de los botones.
