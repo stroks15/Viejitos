@@ -1,4 +1,4 @@
-import React,{useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useState} from 'react';
 import {ActivityIndicator,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
 
 export type CallLogEntry={number:string;name:string;type:string;date:number;duration:number};
@@ -6,6 +6,8 @@ export type PhoneContact={id:string;name:string;photoUri?:string;phoneNumbers:st
 
 type Props={
  contacts:PhoneContact[];
+ contactsLoading?:boolean;
+ initialNumber?:string;
  callLog:CallLogEntry[];
  callLogLoading:boolean;
  callLogPermission:boolean;
@@ -41,9 +43,11 @@ const formatDate=(ms:number)=>{
  return d.toLocaleDateString('es-MX',{day:'numeric',month:'short'})+' · '+d.toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'});
 };
 
-export default function PhoneDialer({contacts,callLog,callLogLoading,callLogPermission,onLoadCallLog,onCall,onOpenSystemDialer,onClose,fontSize}:Props){
+export default function PhoneDialer({contacts,contactsLoading,initialNumber,callLog,callLogLoading,callLogPermission,onLoadCallLog,onCall,onOpenSystemDialer,onClose,fontSize}:Props){
  const [tab,setTab]=useState<'teclado'|'recientes'|'contactos'>('teclado');
  const [dialed,setDialed]=useState('');
+ // Número que llegó por un ACTION_DIAL entrante (otra app pidió marcar).
+ useEffect(()=>{if(initialNumber)setDialed(initialNumber);},[initialNumber]);
  const [filter,setFilter]=useState<'todas'|'perdidas'|'entrantes'|'salientes'>('todas');
  const [search,setSearch]=useState('');
 
@@ -83,7 +87,7 @@ export default function PhoneDialer({contacts,callLog,callLogLoading,callLogPerm
    </View>
    <View style={s.keys}>
     {KEYS.map(([key,letters])=>(
-     <TouchableOpacity key={key} style={s.key} onPress={()=>pressKey(key)} accessibilityLabel={'Tecla '+key}>
+     <TouchableOpacity key={key} style={s.key} onPress={()=>pressKey(key)} onLongPress={key==='0'?()=>setDialed((v:string)=>(v+'+').slice(0,15)):undefined} accessibilityLabel={'Tecla '+key}>
       <Text style={s.keyDigit}>{key}</Text>
       {letters?<Text style={s.keyLetters}>{letters}</Text>:null}
      </TouchableOpacity>
@@ -97,7 +101,7 @@ export default function PhoneDialer({contacts,callLog,callLogLoading,callLogPerm
      <Text style={s.actionText}>☎ LLAMAR</Text>
     </TouchableOpacity>
    </View>
-   <Text style={s.hint}>Toca un dígito para marcar. Si el número es de un contacto guardado, verás su nombre arriba.</Text>
+   <Text style={s.hint}>Toca un dígito para marcar. Mantén pulsado el 0 para el signo +. Si el número es de un contacto guardado, verás su nombre arriba.</Text>
   </ScrollView>:null}
   {tab==='recientes'?<ScrollView contentContainerStyle={s.list}>
    <View style={s.filters}>
@@ -129,7 +133,8 @@ export default function PhoneDialer({contacts,callLog,callLogLoading,callLogPerm
   {tab==='contactos'?<ScrollView contentContainerStyle={s.list}>
    <TextInput value={search} onChangeText={setSearch} placeholder="Buscar por nombre o número" style={s.input}/>
    <Text style={s.count}>{filteredContacts.length} contactos</Text>
-   {filteredContacts.length===0?<Text style={s.empty}>No se encontró ningún contacto con esa búsqueda.</Text>:null}
+   {contactsLoading&&filteredContacts.length===0?<ActivityIndicator size="large" color="#1976D2"/>:null}
+   {!contactsLoading&&filteredContacts.length===0?<Text style={s.empty}>No se encontró ningún contacto con esa búsqueda.</Text>:null}
    {filteredContacts.map(c=>{
     const phone=c.phoneNumbers[0]||'';
     return <TouchableOpacity key={c.id} style={s.contactRow} onPress={()=>{if(phone)onCall(phone);}} disabled={!phone}>
