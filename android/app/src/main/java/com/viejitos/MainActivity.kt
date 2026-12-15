@@ -28,6 +28,28 @@ class MainActivity : ReactActivity() {
     })
     // Ask Android to make FerOs abues the default Home app on first launch.
     window.decorView.post { requestDefaultLauncherRole() }
+    // Si otra app pidió marcar un número y Android resolvió a FerOs (dialer
+    // predeterminado), el número llega aquí: no se reabre el launcher vacío.
+    handleDialIntent(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleDialIntent(intent)
+  }
+
+  /** Un ACTION_DIAL entrante abre el marcador interno de FerOs con el número
+   *  ya puesto. El número se guarda y se emite por el puente JS; si JS aún
+   *  no está listo, la app lo recoge al arrancar con takePendingDialNumber. */
+  private fun handleDialIntent(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_DIAL) return
+    val number = intent.data?.schemeSpecificPart?.trim().orEmpty()
+    if (number.isEmpty()) return
+    LauncherEvents.pendingDialNumber = number
+    val map = com.facebook.react.bridge.Arguments.createMap()
+    map.putString("number", number)
+    LauncherEvents.emit("LauncherDial", map)
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

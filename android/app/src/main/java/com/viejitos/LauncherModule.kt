@@ -50,6 +50,8 @@ object LauncherEvents {
   @Volatile var reactContext: ReactApplicationContext? = null
   @Volatile var torchOn: Boolean = false
   @Volatile private var torchId: String? = null
+  /** Número recibido por un ACTION_DIAL entrante mientras el puente JS aún no estaba listo. */
+  @Volatile var pendingDialNumber: String? = null
   private var torchRegistered = false
 
   fun emit(name: String, params: WritableMap?) {
@@ -295,6 +297,19 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
     } catch (e: Exception) { promise.resolve(false) }
   }
 
+  /** Abre la app de teléfono del sistema CON el número ya puesto (nunca la
+   *  propia FerOs). Resuelve false si no hay otra app de teléfono instalada. */
+  @ReactMethod
+  fun openSystemDialerWithNumber(number: String, promise: Promise) {
+    try {
+      val intent = resolveSystemDialerIntent()
+      if (intent == null) { promise.resolve(false); return }
+      intent.data = Uri.fromParts("tel", number, null)
+      ctx.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) { promise.resolve(false) }
+  }
+
   /** Abre la app predeterminada de una categoría: MESSAGING, CALCULATOR, CAMERA, DIALER, MUSIC. */
   @ReactMethod
   fun openCategory(category: String, promise: Promise) {
@@ -321,21 +336,37 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
 
   // ───────────────────────────── Llamadas ─────────────────────────────
 
-  /** Llamada directa si CALL_PHONE está concedido; si no, abre el marcador (ACTION_DIAL). */
+  /** Llamada directa si CALL_PHONE está concedido. Sin permiso, abre el
+   *  marcador del sistema CON el número (nunca un ACTION_DIAL genérico, que
+   *  se resolvería a la propia FerOs al ser el dialer predeterminado y no
+   *  marcaría nada). Rechaza NO_SYSTEM_DIALER si no hay otro marcador. */
   @ReactMethod
   fun callNumber(number: String, promise: Promise) {
     val uri = Uri.fromParts("tel", number, null)
     val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-    try {
-      launch(Intent(if (granted) Intent.ACTION_CALL else Intent.ACTION_DIAL, uri))
-      promise.resolve(if (granted) "call" else "dial")
-    } catch (e: SecurityException) {
+    if (granted) {
       try {
-        launch(Intent(Intent.ACTION_DIAL, uri))
-        promise.resolve("dial")
-      } catch (e2: Exception) {
-        promise.reject("CALL_FAILED", "No se pudo abrir el teléfono.", e2)
+        launch(Intent(Intent.ACTION_CALL, uri))
+        promise.resolve("call")
+      } catch (e: SecurityException) {
+        openDialerWithNumber(number, promise)
+      } catch (e: Exception) {
+        promise.reject("CALL_FAILED", "No se pudo abrir el teléfono.", e)
       }
+      return
+    }
+    openDialerWithNumber(number, promise)
+  }
+
+  private fun openDialerWithNumber(number: String, promise: Promise) {
+    try {
+      val intent = resolveSystemDialerIntent() ?: run {
+        promise.reject("NO_SYSTEM_DIALER", "No se encontró otra aplicación de teléfono en este teléfono.")
+        return
+      }
+      intent.data = Uri.fromParts("tel", number, null)
+      ctx.startActivity(intent)
+      promise.resolve("dial")
     } catch (e: Exception) {
       promise.reject("CALL_FAILED", "No se pudo abrir el teléfono.", e)
     }
@@ -605,6 +636,43 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
     } catch (e: Exception) {
       promise.reject("VOLUME_SET_FAILED", "No se pudo subir el volumen multimedia.", e)
     }
+  }
+
+  // ─────────────────────── Estado del teléfono (batería y red) ───────────────────────
+
+  /** Batería real y tipo de conexión. Cada dato se lee por separado: si uno
+   *  falla, se devuelve lo que sí se pudo leer en vez de rechazar la promesa. */
+  @ReactMethod
+  fun getDeviceStatus(promise: Promise) {
+    var battery = 0
+    var wifi = false
+    var mobile = false
+    try {
+      val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+      battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+    } catch (_: Exception) {
+    }
+    try {
+      val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+      val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+      wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+      mobile = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+    } catch (_: Exception) {
+    }
+    val map = Arguments.createMap()
+    map.putInt("battery", battery)
+    map.putBoolean("wifi", wifi)
+    map.putBoolean("mobile", mobile)
+    promise.resolve(map)
+  }
+
+  /** Devuelve (y vacía) el número que llegó por un ACTION_DIAL entrante
+   *  mientras JS aún no estaba listo. Resuelve "" si no hay ninguno. */
+  @ReactMethod
+  fun takePendingDialNumber(promise: Promise) {
+    val number = LauncherEvents.pendingDialNumber
+    LauncherEvents.pendingDialNumber = null
+    promise.resolve(number ?: "")
   }
 
   // ─────────────────────────── Teléfono predeterminado ───────────────────────────
