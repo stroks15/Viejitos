@@ -116,6 +116,23 @@
       <receiver
         android:name=".MedicineAlarmReceiver"
         android:exported="false" />
+      <activity
+        android:name=".AlarmActivity"
+        android:label="Alarma"
+        android:exported="false"
+        android:showWhenLocked="true"
+        android:turnScreenOn="true"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTop"
+        android:screenOrientation="portrait" />
+
+      <receiver android:name=".AlarmBootReceiver" android:enabled="true" android:exported="true">
+        <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+      </receiver>
+
+      <receiver
+        android:name=".AlarmReceiver"
+        android:exported="false" />
 
       <receiver android:name=".SmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
         <intent-filter android:priority="500">
