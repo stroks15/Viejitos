@@ -535,6 +535,38 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
   }
 
   @ReactMethod
+  fun scheduleAlarm(id: String, name: String, at: Double, hour: Int, minute: Int, daysJson: String, promise: Promise) {
+    try { promise.resolve(AlarmReceiver.schedule(ctx, id, name, at.toLong(), hour, minute, daysJson)) }
+    catch (e: Exception) { promise.reject("ALARM_FAILED", "No se pudo programar la alarma.", e) }
+  }
+
+  @ReactMethod
+  fun cancelAlarm(id: String, promise: Promise) {
+    try { AlarmReceiver.cancel(ctx, id); promise.resolve(true) }
+    catch (e: Exception) { promise.reject("ALARM_CANCEL_FAILED", "No se pudo cancelar la alarma.", e) }
+  }
+
+  /**
+   * Brillo alto: sube al máximo el brillo de la ventana de FerOs (sin pedir
+   * permiso de ajustes del sistema). Al apagarlo vuelve al brillo normal.
+   */
+  @ReactMethod
+  fun setHighBrightness(enabled: Boolean, promise: Promise) {
+    try {
+      val activity = currentActivity
+      if (activity == null) { promise.resolve(false); return }
+      activity.runOnUiThread {
+        try {
+          val params = activity.window.attributes
+          params.screenBrightness = if (enabled) 1.0f else -1.0f
+          activity.window.attributes = params
+          promise.resolve(true)
+        } catch (e: Exception) { promise.reject("BRIGHTNESS_FAILED", "No se pudo cambiar el brillo.", e) }
+      }
+    } catch (e: Exception) { promise.reject("BRIGHTNESS_FAILED", "No se pudo cambiar el brillo.", e) }
+  }
+
+  @ReactMethod
   fun getMedicineHistory(promise: Promise) {
     try {
       val raw = ctx.getSharedPreferences("feros_medicine", Context.MODE_PRIVATE).getString("history", "[]") ?: "[]"
