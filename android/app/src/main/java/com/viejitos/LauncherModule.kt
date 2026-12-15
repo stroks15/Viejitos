@@ -553,7 +553,7 @@ class LauncherModule(private val ctx: ReactApplicationContext) : ReactContextBas
   @ReactMethod
   fun setHighBrightness(enabled: Boolean, promise: Promise) {
     try {
-      val activity = currentActivity
+      val activity = ctx.currentActivity
       if (activity == null) { promise.resolve(false); return }
       activity.runOnUiThread {
         try {
