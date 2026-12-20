@@ -11,6 +11,8 @@ export type AlarmItem = {
   /** Días de repetición 0=domingo … 6=sábado. Vacío = una sola vez. */
   days: number[];
   enabled: boolean;
+  /** Fecha exacta (millis) de una alarma de una sola vez (days vacío). */
+  at?: number;
 };
 
 const KEY = 'feros.alarms.v1';
@@ -21,6 +23,14 @@ const NAME_IDEAS = ['Medicina de la mañana', 'Despertar', 'Cita con el doctor',
 /** Próxima vez que sonará esta alarma, o null si está apagada. */
 export function nextAlarmTime(alarm: AlarmItem, from: Date = new Date()): Date | null {
   if (!alarm.enabled) return null;
+  if (alarm.days.length === 0) {
+    // Una sola vez: solo su fecha guardada. Sin fecha (alarmas viejas), hoy
+    // si aún no pasa la hora; nunca "mañana" como si se repitiera a diario.
+    if (typeof alarm.at === 'number') return alarm.at > from.getTime() ? new Date(alarm.at) : null;
+    const today = new Date(from);
+    today.setHours(alarm.hour, alarm.minute, 0, 0);
+    return today.getTime() > from.getTime() ? today : null;
+  }
   for (let offset = 0; offset < 8; offset++) {
     const candidate = new Date(from);
     candidate.setDate(from.getDate() + offset);
@@ -49,7 +59,8 @@ function validAlarm(x: any): x is AlarmItem {
     && Number.isInteger(x.hour) && x.hour >= 0 && x.hour <= 23
     && Number.isInteger(x.minute) && x.minute >= 0 && x.minute <= 59
     && Array.isArray(x.days) && x.days.every((d: any) => Number.isInteger(d) && d >= 0 && d <= 6)
-    && typeof x.enabled === 'boolean';
+    && typeof x.enabled === 'boolean'
+    && (x.at === undefined || (typeof x.at === 'number' && Number.isFinite(x.at)));
 }
 
 type Props = {
@@ -58,6 +69,8 @@ type Props = {
   cancel: (id: string) => Promise<void>;
   fontSize: number;
   onSpeak?: (text: string) => void;
+  onSelectTap?: (key: string, label: string, fn: () => void) => void;
+  selectedItem?: string | null;
 };
 
 /**
@@ -65,7 +78,8 @@ type Props = {
  * alarma en letras enormes, lista con nombres claros e interruptores
  * grandes, y crear una alarma en dos pasos (hora y para qué es).
  */
-export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
+export default function Alarms({schedule, cancel, fontSize, onSpeak, onSelectTap, selectedItem}: Props) {
+  const selectTap = onSelectTap || ((_k: string, _l: string, fn: () => void) => fn());
   const [items, setItems] = useState<AlarmItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -84,7 +98,7 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
         const raw = await AsyncStorage.getItem(KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) setItems(parsed.filter(validAlarm));
+          if (Array.isArray(parsed)) setItems(parsed.filter(validAlarm).map(a => (a.enabled && a.days.length === 0 && nextAlarmTime(a) === null ? {...a, enabled: false} : a)));
           else setLoadError('Las alarmas guardadas estaban dañadas y se descartaron. Puedes crearlas de nuevo.');
         }
       } catch {
@@ -114,8 +128,15 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
       onSpeak?.(`Alarma ${alarm.name} apagada`);
       return;
     }
-    const turnedOn = {...alarm, enabled: true};
-    const at = nextAlarmTime(turnedOn);
+    let turnedOn = {...alarm, enabled: true};
+    let at = nextAlarmTime(turnedOn);
+    if (!at && alarm.days.length === 0) {
+      const candidate = new Date();
+      candidate.setHours(alarm.hour, alarm.minute, 0, 0);
+      if (candidate.getTime() <= Date.now()) candidate.setDate(candidate.getDate() + 1);
+      at = candidate;
+      turnedOn = {...turnedOn, at: candidate.getTime()};
+    }
     if (!at) {
       Alert.alert('Alarmas', 'No se pudo calcular cuándo sonaría esta alarma.');
       return;
@@ -153,11 +174,12 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
       id: String(Date.now()), name: cleanName, hour, minute,
       days: days.slice().sort(), enabled: true,
     };
-    const at = nextAlarmTime(alarm);
+    const at = nextAlarmTime({...alarm, at: undefined});
     if (!at) {
       Alert.alert('Alarmas', 'Esa hora ya pasó y no se repite. Elige otra hora o marca los días.');
       return;
     }
+    if (alarm.days.length === 0) alarm.at = at.getTime();
     setSaving(true);
     try {
       const ok = await schedule(alarm, at);
@@ -178,8 +200,8 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
     }
   };
 
-  const bumpHour = (delta: number) => setHour(h => (h + delta + 24) % 24);
-  const bumpMinute = (delta: number) => setMinute(m => (m + delta + 60) % 60);
+  const bumpHour = (delta: number) => {const h = (hour + delta + 24) % 24; setHour(h); onSpeak?.(formatAlarmTime(h, minute));};
+  const bumpMinute = (delta: number) => {const m = (minute + delta + 60) % 60; setMinute(m); onSpeak?.(formatAlarmTime(hour, m));};
 
   if (creating) {
     return (
@@ -204,27 +226,27 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
                 <TouchableOpacity
                   style={[s.ampm, hour < 12 && s.selected]}
                   accessibilityLabel="En la mañana"
-                  onPress={() => setHour(h => (h >= 12 ? h - 12 : h))}>
+                  onPress={() => {const h = hour >= 12 ? hour - 12 : hour; setHour(h); onSpeak?.('En la mañana, ' + formatAlarmTime(h, minute));}}>
                   <Text style={s.ampmText}>MAÑANA</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[s.ampm, hour >= 12 && s.selected]}
                   accessibilityLabel="En la tarde o noche"
-                  onPress={() => setHour(h => (h < 12 ? h + 12 : h))}>
+                  onPress={() => {const h = hour < 12 ? hour + 12 : hour; setHour(h); onSpeak?.('En la tarde, ' + formatAlarmTime(h, minute));}}>
                   <Text style={s.ampmText}>TARDE</Text>
                 </TouchableOpacity>
               </View>
             </View>
             <Text style={s.chosen}>Sonará a las {formatAlarmTime(hour, minute)}</Text>
             <View style={s.row}>
-              <TouchableOpacity style={[s.quick, {flex: 1}]} onPress={() => {setHour(7); setMinute(0);}}><Text style={s.quickText}>7:00 a. m.</Text></TouchableOpacity>
-              <TouchableOpacity style={[s.quick, {flex: 1}]} onPress={() => {setHour(8); setMinute(0);}}><Text style={s.quickText}>8:00 a. m.</Text></TouchableOpacity>
-              <TouchableOpacity style={[s.quick, {flex: 1}]} onPress={() => {setHour(20); setMinute(0);}}><Text style={s.quickText}>8:00 p. m.</Text></TouchableOpacity>
+              <TouchableOpacity style={[s.quick, {flex: 1}]} onPress={() => {setHour(7); setMinute(0); onSpeak?.('7:00 a. m.');}}><Text style={s.quickText}>7:00 a. m.</Text></TouchableOpacity>
+              <TouchableOpacity style={[s.quick, {flex: 1}]} onPress={() => {setHour(8); setMinute(0); onSpeak?.('8:00 a. m.');}}><Text style={s.quickText}>8:00 a. m.</Text></TouchableOpacity>
+              <TouchableOpacity style={[s.quick, {flex: 1}]} onPress={() => {setHour(20); setMinute(0); onSpeak?.('8:00 p. m.');}}><Text style={s.quickText}>8:00 p. m.</Text></TouchableOpacity>
             </View>
-            <TouchableOpacity style={s.primary} onPress={() => setStep(2)}>
+            <TouchableOpacity style={s.primary} onPress={() => {onSpeak?.('Sonará a las ' + formatAlarmTime(hour, minute) + '. ¿Para qué es esta alarma?'); setStep(2);}}>
               <Text style={s.primaryText}>SIGUIENTE →</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={s.secondary} onPress={() => {setCreating(false); setStep(1);}}>
+            <TouchableOpacity style={s.secondary} onPress={() => {onSpeak?.('Cancelar'); setCreating(false); setStep(1);}}>
               <Text style={s.secondaryText}>CANCELAR</Text>
             </TouchableOpacity>
           </>
@@ -241,7 +263,7 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
             />
             <View style={s.chips}>
               {NAME_IDEAS.map(idea => (
-                <TouchableOpacity key={idea} style={[s.chip, name === idea && s.selected]} onPress={() => setName(idea)}>
+                <TouchableOpacity key={idea} style={[s.chip, name === idea && s.selected]} onPress={() => {onSpeak?.(idea); setName(idea);}}>
                   <Text style={s.chipText}>{idea}</Text>
                 </TouchableOpacity>
               ))}
@@ -253,16 +275,16 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
                   key={i}
                   accessibilityLabel={DAY_NAMES[i]}
                   style={[s.day, days.includes(i) && s.selected]}
-                  onPress={() => setDays(old => (old.includes(i) ? old.filter(x => x !== i) : [...old, i]))}>
+                  onPress={() => {onSpeak?.(DAY_NAMES[i] + (days.includes(i) ? ' no' : ' sí')); setDays(old => (old.includes(i) ? old.filter(x => x !== i) : [...old, i]));}}>
                   <Text style={s.dayText}>{d}</Text>
                 </TouchableOpacity>
               ))}
             </View>
             <Text style={s.chosen}>{describeDays(days)} · {formatAlarmTime(hour, minute)}</Text>
-            <TouchableOpacity style={[s.primary, saving && {opacity: 0.5}]} disabled={saving} onPress={() => void save()}>
+            <TouchableOpacity style={[s.primary, saving && {opacity: 0.5}]} disabled={saving} onPress={() => selectTap('alarm-save', 'Guardar alarma ' + (name.trim() || 'Alarma') + ' a las ' + formatAlarmTime(hour, minute), () => void save())}>
               <Text style={s.primaryText}>{saving ? 'GUARDANDO…' : '✓ GUARDAR ALARMA'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={s.secondary} onPress={() => setStep(1)}>
+            <TouchableOpacity style={s.secondary} onPress={() => {onSpeak?.('Volver a la hora'); setStep(1);}}>
               <Text style={s.secondaryText}>← VOLVER A LA HORA</Text>
             </TouchableOpacity>
           </>
@@ -295,7 +317,7 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
       <TouchableOpacity
         style={s.primary}
         accessibilityLabel="Crear una alarma nueva"
-        onPress={() => {setCreating(true); setStep(1);}}>
+        onPress={() => selectTap('new-alarm', 'Crear una alarma nueva', () => {setCreating(true); setStep(1);})}>
         <Text style={s.primaryText}>＋ Nueva alarma</Text>
       </TouchableOpacity>
 
@@ -311,7 +333,7 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
             <Text style={s.cardTime}>{formatAlarmTime(alarm.hour, alarm.minute)}</Text>
             <Text style={s.cardName}>{alarm.name}</Text>
             <Text style={s.cardDays}>{describeDays(alarm.days)}</Text>
-            <TouchableOpacity onPress={() => remove(alarm)} accessibilityLabel={`Borrar alarma ${alarm.name}`}>
+            <TouchableOpacity onPress={() => {onSpeak?.('Borrar alarma ' + alarm.name); remove(alarm);}} accessibilityLabel={`Borrar alarma ${alarm.name}`}>
               <Text style={s.delete}>BORRAR</Text>
             </TouchableOpacity>
           </View>
@@ -320,7 +342,7 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak}: Props) {
             accessibilityState={{checked: alarm.enabled}}
             accessibilityLabel={`${alarm.enabled ? 'Apagar' : 'Encender'} alarma ${alarm.name}`}
             style={[s.toggle, alarm.enabled && s.toggleOn]}
-            onPress={() => void toggle(alarm)}>
+            onPress={() => selectTap('alarm-toggle:' + alarm.id, (alarm.enabled ? 'Apagar alarma ' : 'Encender alarma ') + alarm.name, () => void toggle(alarm))}>
             <View style={[s.toggleKnob, alarm.enabled && s.toggleKnobOn]} />
             <Text style={[s.toggleText, alarm.enabled && {color: '#FFFFFF'}]}>{alarm.enabled ? 'SÍ' : 'NO'}</Text>
           </TouchableOpacity>
