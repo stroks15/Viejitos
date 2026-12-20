@@ -2,7 +2,7 @@ import React from 'react';
 import {StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import FerIcon, {type FerIconName} from '../components/FerIcon';
 
-type Props = {torchOn: boolean; onAction: (action: string) => void};
+type Props = {torchOn: boolean; onAction: (action: string, label: string) => void};
 
 const ITEMS: {id: string; label: string; icon: FerIconName}[] = [
   {id: 'flash', label: 'Linterna', icon: 'flashlight'},
@@ -23,7 +23,7 @@ export default function QuickControls({torchOn, onAction}: Props) {
           accessibilityRole="button"
           accessibilityLabel={item.id === 'flash' && torchOn ? 'Linterna encendida' : item.label}
           style={[styles.tile, {backgroundColor: item.id === 'flash' && torchOn ? '#FFF3C4' : '#FFFFFF'}]}
-          onPress={() => onAction(item.id)}>
+          onPress={() => onAction(item.id, item.id === 'flash' && torchOn ? 'Apagar linterna' : item.label)}>
           <FerIcon name={item.icon} size={44} />
           <Text style={styles.label}>{item.id === 'flash' && torchOn ? 'Linterna encendida' : item.label}</Text>
         </TouchableOpacity>

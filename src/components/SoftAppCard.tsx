@@ -10,7 +10,8 @@ type Props = {
   icon?: string;
   iconName?: FerIconName;
   onPress: () => void;
-  onSpeak?: () => void;
+  /** Seleccionado con el primer toque: borde grueso mientras se escucha su nombre. */
+  selected?: boolean;
   large?: boolean;
   /** Estado encendido (linterna): la tarjeta se tiñe de amarillo suave. */
   lit?: boolean;
@@ -21,12 +22,11 @@ type Props = {
  * nombre en mayúsculas debajo. Ya no se distinguen las apps por bloques de
  * color; el color va solo en el icono.
  */
-export default function SoftAppCard({label, glyph, color, icon, iconName, onPress, onSpeak, large = false, lit = false}: Props) {
+export default function SoftAppCard({label, glyph, color, icon, iconName, onPress, selected = false, large = false, lit = false}: Props) {
   const scale = useRef(new Animated.Value(1)).current;
   const down = () => {
     Vibration.vibrate(12);
     Animated.spring(scale, {toValue: 0.975, useNativeDriver: true, speed: 35, bounciness: 3}).start();
-    onSpeak?.();
   };
   const up = () => Animated.spring(scale, {toValue: 1, useNativeDriver: true, speed: 30, bounciness: 5}).start();
   return (
@@ -34,10 +34,11 @@ export default function SoftAppCard({label, glyph, color, icon, iconName, onPres
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
+        accessibilityState={{selected}}
         onPressIn={down}
         onPressOut={up}
         onPress={onPress}
-        style={[styles.card, {backgroundColor: lit ? '#FFF3C4' : '#FFFFFF', minHeight: large ? 138 : 154}]}>
+        style={[styles.card, {backgroundColor: lit ? '#FFF3C4' : '#FFFFFF', minHeight: large ? 138 : 154}, selected && styles.selected]}>
         <View style={styles.iconWell}>
           {iconName ? (
             <FerIcon name={iconName} size={large ? 82 : 68} />
@@ -60,6 +61,7 @@ const styles = StyleSheet.create({
     elevation: 3, shadowColor: '#18354D', shadowOpacity: 0.12, shadowRadius: 10,
     shadowOffset: {width: 0, height: 4}, borderWidth: 1, borderColor: '#DCE3EA',
   },
+  selected: {borderWidth: 5, borderColor: '#E8A400'},
   iconWell: {width: 84, height: 84, alignItems: 'center', justifyContent: 'center', marginBottom: 8},
   icon: {width: 68, height: 68, borderRadius: 17},
   glyph: {fontSize: 55, fontWeight: '900'},
