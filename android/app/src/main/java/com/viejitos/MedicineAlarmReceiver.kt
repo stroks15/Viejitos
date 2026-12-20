@@ -19,6 +19,7 @@ class MedicineAlarmReceiver : BroadcastReceiver() {
     val photo = intent.getStringExtra("medicine_photo")
     val daysJson = intent.getStringExtra("days_json") ?: "[]"
     val kind = intent.getStringExtra("reminder_kind") ?: "medicine"
+    val snooze = intent.getBooleanExtra("medicine_snooze", false)
     val channelId = "feros_medicine_alarm"
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (Build.VERSION.SDK_INT >= 26) {
@@ -43,7 +44,9 @@ class MedicineAlarmReceiver : BroadcastReceiver() {
       .setFullScreenIntent(pi, true)
       .setContentIntent(pi).setAutoCancel(true).build()
     try { NotificationManagerCompat.from(context).notify(id.hashCode(), notification) } catch (_: SecurityException) {}
-    scheduleNext(context, id, name, dose, photo, daysJson, kind)
+    // Al posponer no se reprograma la siguiente vez: ya quedó programada
+    // cuando sonó la alarma original y el pospuesto usa otro PendingIntent.
+    if (!snooze) scheduleNext(context, id, name, dose, photo, daysJson, kind)
     try { context.startActivity(open) } catch (_: Exception) {}
   }
 
@@ -75,23 +78,33 @@ class MedicineAlarmReceiver : BroadcastReceiver() {
       } catch (_: Exception) {}
     }
 
+    // Código distinto al de la alarma normal: posponer no debe sobrescribir
+    // la siguiente repetición ya programada (mismo arreglo que AlarmReceiver).
+    private fun requestCode(id: String, snooze: Boolean = false): Int =
+      ((if (snooze) "feros-medicine-snooze-" else "feros-medicine-") + id).hashCode()
+
     fun scheduleSnooze(context: Context, id: String, name: String, dose: String, at: Long, photo: String?, daysJson: String, kind: String) {
       val alarm=context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
       if(Build.VERSION.SDK_INT>=31&&!alarm.canScheduleExactAlarms())return
       val intent=Intent(context,MedicineAlarmReceiver::class.java).apply {
         putExtra("reminder_id",id);putExtra("medicine_name",name);putExtra("medicine_dose",dose)
         putExtra("medicine_photo",photo);putExtra("days_json",daysJson);putExtra("reminder_kind",kind)
+        putExtra("medicine_snooze",true)
       }
-      val pi=PendingIntent.getBroadcast(context,id.hashCode(),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      val pi=PendingIntent.getBroadcast(context,requestCode(id,snooze=true),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
       alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
     }
 
     fun cancel(context: Context, id: String) {
-      val intent = Intent(context, MedicineAlarmReceiver::class.java)
-      val pi = PendingIntent.getBroadcast(context, id.hashCode(), intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
-      if (pi != null) {
-        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pi)
-        pi.cancel()
+      // Cancela la alarma y también un posible pospuesto en curso. Se incluye
+      // el código viejo (id.hashCode()) por si quedó programado de antes.
+      for (code in listOf(requestCode(id), requestCode(id, snooze = true), id.hashCode())) {
+        val intent = Intent(context, MedicineAlarmReceiver::class.java)
+        val pi = PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+        if (pi != null) {
+          (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pi)
+          pi.cancel()
+        }
       }
       val prefs=context.getSharedPreferences("feros_medicine",Context.MODE_PRIVATE)
       val alarms=try{org.json.JSONObject(prefs.getString("alarms","{}") ?: "{}")}catch(_:Exception){org.json.JSONObject()}
@@ -115,7 +128,7 @@ class MedicineAlarmReceiver : BroadcastReceiver() {
         putExtra("reminder_id", id); putExtra("medicine_name", name)
         putExtra("medicine_dose", dose); putExtra("medicine_photo", photo); putExtra("days_json", daysJson); putExtra("reminder_kind", kind)
       }
-      val pi = PendingIntent.getBroadcast(context, id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      val pi = PendingIntent.getBroadcast(context, requestCode(id), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
       alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
       return true
     }

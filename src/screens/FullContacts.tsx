@@ -13,6 +13,9 @@ type Props={
  onAddNew:()=>void;
  onOpenContact:(id:string)=>void;
  fontSize:number;
+ onSelectTap?:(key:string,label:string,fn:()=>void)=>void;
+ selectedItem?:string|null;
+ onSpeak?:(text:string)=>void;
 };
 
 const waNumber=(phone:string)=>{
@@ -20,7 +23,9 @@ const waNumber=(phone:string)=>{
  return digits.length===10?`52${digits}`:digits;
 };
 
-export default function FullContacts({contacts,loading,error,onReload,onCall,onAddEmergency,onAddNew,onOpenContact,fontSize}:Props){
+export default function FullContacts({contacts,loading,error,onReload,onCall,onAddEmergency,onAddNew,onOpenContact,fontSize,onSelectTap,selectedItem,onSpeak}:Props){
+ const selectTap=onSelectTap||((_k:string,_l:string,fn:()=>void)=>fn());
+ const sel=(key:string)=>selectedItem===key?{borderWidth:4,borderColor:'#E8A400'}:null;
  const [search,setSearch]=useState('');
  const [detail,setDetail]=useState<PhoneContact|null>(null);
 
@@ -44,18 +49,18 @@ export default function FullContacts({contacts,loading,error,onReload,onCall,onA
  return <View>
   <TextInput value={search} onChangeText={setSearch} placeholder="Buscar por nombre o número" style={s.input}/>
   <Text style={s.count}>{contacts.length} contactos en la agenda</Text>
-  <TouchableOpacity style={s.addBtn} onPress={onAddNew}>
+  <TouchableOpacity style={[s.addBtn,sel('add-contact')]} onPress={()=>selectTap('add-contact','Agregar contacto nuevo',onAddNew)}>
    <Text style={s.addText}>＋ AGREGAR CONTACTO NUEVO</Text>
   </TouchableOpacity>
   {loading?<ActivityIndicator size="large" color="#1976D2"/>:null}
   {error?<View style={s.errorBox}>
    <Text style={s.errorText}>{error}</Text>
-   <TouchableOpacity style={s.retryBtn} onPress={onReload}><Text style={s.retryText}>DAR PERMISO / REINTENTAR</Text></TouchableOpacity>
+   <TouchableOpacity style={s.retryBtn} onPress={()=>{onSpeak?.('Dar permiso o reintentar');onReload();}}><Text style={s.retryText}>DAR PERMISO / REINTENTAR</Text></TouchableOpacity>
   </View>:null}
   {!loading&&!error&&filtered.length===0?<Text style={s.empty}>{contacts.length===0?'La agenda está vacía. Agrega un contacto nuevo o revisa el permiso de contactos.':'No se encontró ningún contacto con esa búsqueda.'}</Text>:null}
   {filtered.map(c=>{
    const phone=c.phoneNumbers[0]||'';
-   return <TouchableOpacity key={c.id} style={s.row} onPress={()=>setDetail(c)}>
+   return <TouchableOpacity key={c.id} style={s.row} onPress={()=>{onSpeak?.(c.name);setDetail(c);}}>
     {c.photoUri?<Image source={{uri:c.photoUri}} style={s.photo}/>:<View style={s.avatar}><Text style={s.initial}>{c.name?.[0]?.toUpperCase()||'?'}</Text></View>}
     <View style={{flex:1}}>
      <Text style={[s.name,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{c.name}</Text>
@@ -71,22 +76,22 @@ export default function FullContacts({contacts,loading,error,onReload,onCall,onA
     <Text style={s.detailName}>{detail?.name}</Text>
     {detail?.phoneNumbers.map(p=><Text key={p} style={s.detailPhone}>{p}</Text>)}
     {!detailPhone?<Text style={s.detailPhone}>Sin teléfono</Text>:null}
-    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#16834A'}]} onPress={()=>{if(detailPhone){setDetail(null);onCall(detailPhone);}}} disabled={!detailPhone}>
+    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#16834A'},sel('fc-call')]} onPress={()=>{if(detail)selectTap('fc-call','Llamar a '+detail.name,()=>{setDetail(null);onCall(detailPhone);});}} disabled={!detailPhone}>
      <Text style={s.bigBtnText}>☎ LLAMAR</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#16834A'}]} onPress={()=>{if(detailPhone)openWhatsApp(detailPhone);}} disabled={!detailPhone}>
+    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#16834A'},sel('fc-wa')]} onPress={()=>{if(detail)selectTap('fc-wa','WhatsApp de '+detail.name,()=>openWhatsApp(detailPhone));}} disabled={!detailPhone}>
      <Text style={s.bigBtnText}>🟢 WHATSAPP</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#245C91'}]} onPress={()=>{if(detailPhone)openSms(detailPhone);}} disabled={!detailPhone}>
+    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#245C91'},sel('fc-sms')]} onPress={()=>{if(detail)selectTap('fc-sms','Mensaje SMS a '+detail.name,()=>openSms(detailPhone));}} disabled={!detailPhone}>
      <Text style={s.bigBtnText}>✉ MENSAJE SMS</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#D71920'}]} onPress={()=>{if(detail){onAddEmergency(detail);setDetail(null);}}}>
+    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#D71920'},sel('fc-emergency')]} onPress={()=>{if(detail)selectTap('fc-emergency','Agregar a '+detail.name+' a emergencia',()=>{onAddEmergency(detail);setDetail(null);});}}>
      <Text style={s.bigBtnText}>🆘 AGREGAR A EMERGENCIA</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#526B8A'}]} onPress={()=>{if(detail){onOpenContact(detail.id);}}}>
+    <TouchableOpacity style={[s.bigBtn,{backgroundColor:'#526B8A'},sel('fc-system')]} onPress={()=>{if(detail)selectTap('fc-system','Ver a '+detail.name+' en la agenda del sistema',()=>onOpenContact(detail.id));}}>
      <Text style={s.bigBtnText}>VER EN AGENDA DEL SISTEMA</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={s.closeBtn} onPress={()=>setDetail(null)}><Text style={s.closeText}>CERRAR</Text></TouchableOpacity>
+    <TouchableOpacity style={s.closeBtn} onPress={()=>{onSpeak?.('Cerrar');setDetail(null);}}><Text style={s.closeText}>CERRAR</Text></TouchableOpacity>
    </View></View>
   </Modal>
  </View>;

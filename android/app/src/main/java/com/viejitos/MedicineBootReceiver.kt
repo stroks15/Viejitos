@@ -17,7 +17,15 @@ class MedicineBootReceiver : BroadcastReceiver() {
         val item=alarms.optJSONObject(id) ?: continue
         val daysJson=item.optString("days","[]")
         val days=org.json.JSONArray(daysJson)
-        if(days.length()==0)continue
+        if(days.length()==0){
+          // Una sola vez: si su fecha aún no pasa, se reprograma tras reiniciar
+          // (antes se perdía). Si ya pasó, no se revive.
+          val storedAt=item.optLong("at",0L)
+          if(storedAt>System.currentTimeMillis()){
+            MedicineAlarmReceiver.schedule(context,id,item.optString("name"),item.optString("dose"),storedAt,item.optString("photo").takeIf{it.isNotBlank()},daysJson,item.optString("kind","medicine"))
+          }
+          continue
+        }
         val time=try{org.json.JSONObject(prefs.getString("times","{}") ?: "{}").optJSONObject(id)}catch(_:Exception){null}
         val hour=time?.optInt("hour",8)?:8
         val minute=time?.optInt("minute",0)?:0
