@@ -12,6 +12,10 @@ type Props = {
   onPress: () => void;
   /** Seleccionado con el primer toque: borde grueso mientras se escucha su nombre. */
   selected?: boolean;
+  /** Modo edición de Inicio: muestra el botón grande «✕ QUITAR». */
+  editing?: boolean;
+  removeSelected?: boolean;
+  onRemove?: () => void;
   large?: boolean;
   /** Estado encendido (linterna): la tarjeta se tiñe de amarillo suave. */
   lit?: boolean;
@@ -22,7 +26,7 @@ type Props = {
  * nombre en mayúsculas debajo. Ya no se distinguen las apps por bloques de
  * color; el color va solo en el icono.
  */
-export default function SoftAppCard({label, glyph, color, icon, iconName, onPress, selected = false, large = false, lit = false}: Props) {
+export default function SoftAppCard({label, glyph, color, icon, iconName, onPress, selected = false, editing = false, removeSelected = false, onRemove, large = false, lit = false}: Props) {
   const scale = useRef(new Animated.Value(1)).current;
   const down = () => {
     Vibration.vibrate(12);
@@ -50,6 +54,16 @@ export default function SoftAppCard({label, glyph, color, icon, iconName, onPres
         </View>
         <Text style={styles.label} numberOfLines={2}>{label.toUpperCase()}</Text>
       </Pressable>
+      {editing && onRemove ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={'Quitar ' + label + ' de Inicio'}
+          accessibilityState={{selected: removeSelected}}
+          onPress={onRemove}
+          style={[styles.remove, removeSelected && styles.removeSelected]}>
+          <Text style={[styles.removeText, removeSelected && {color: '#FFFFFF'}]}>✕ QUITAR</Text>
+        </Pressable>
+      ) : null}
     </Animated.View>
   );
 }
@@ -62,6 +76,12 @@ const styles = StyleSheet.create({
     shadowOffset: {width: 0, height: 4}, borderWidth: 1, borderColor: '#DCE3EA',
   },
   selected: {borderWidth: 5, borderColor: '#E8A400'},
+  remove: {
+    marginTop: 8, minHeight: 54, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#FDECEC', borderWidth: 3, borderColor: '#C0392B', paddingHorizontal: 8,
+  },
+  removeSelected: {backgroundColor: '#C0392B', borderColor: '#FFD600', borderWidth: 5},
+  removeText: {fontSize: 19, fontWeight: '900', color: '#9B1C1C'},
   iconWell: {width: 84, height: 84, alignItems: 'center', justifyContent: 'center', marginBottom: 8},
   icon: {width: 68, height: 68, borderRadius: 17},
   glyph: {fontSize: 55, fontWeight: '900'},
