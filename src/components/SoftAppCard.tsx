@@ -72,7 +72,13 @@ export default function SoftAppCard({label, glyph, color, icon, iconName, onPres
             <Text style={[styles.glyph, {color}]}>{glyph}</Text>
           )}
         </View>
-        <Text style={styles.label} numberOfLines={2}>{label.toUpperCase()}</Text>
+        <Text
+          style={[styles.label, label.length > 10 && styles.labelLargo, label.length > 13 && styles.labelMuyLargo]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.7}>
+          {label.toUpperCase()}
+        </Text>
       </Pressable>
       {editing && onRemove ? (
         <Pressable
@@ -119,4 +125,8 @@ const styles = StyleSheet.create({
   icon: {width: 68, height: 68, borderRadius: 17},
   glyph: {fontSize: 55, fontWeight: '900'},
   label: {fontSize: 21, lineHeight: 25, fontWeight: '900', color: colores.texto, textAlign: 'center', letterSpacing: 0.3},
+  // Nombres largos (CALCULADORA) bajan un paso para caber en una línea
+  // sin cambiar el tamaño general ni la cuadrícula.
+  labelLargo: {fontSize: 17, lineHeight: 21, letterSpacing: 0.1},
+  labelMuyLargo: {fontSize: 15, lineHeight: 19, letterSpacing: 0},
 });

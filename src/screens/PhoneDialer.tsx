@@ -104,10 +104,10 @@ export default function PhoneDialer({contacts,contactsLoading,initialNumber,call
    </TouchableOpacity>
    <View style={s.keyRow}>
     <TouchableOpacity style={[s.actionBtn,{backgroundColor:'#687582'}]} onPress={()=>{onSpeak?.('Borrar');setDialed(v=>v.slice(0,-1));}} onLongPress={()=>{onSpeak?.('Borrar todo el número');setDialed('');}} disabled={!dialed} accessibilityLabel="Borrar un dígito. Mantén pulsado para borrar todo">
-     <Text style={s.actionText}>⌫ BORRAR</Text>
+     <Text style={s.actionText} numberOfLines={2}>⌫ BORRAR</Text>
     </TouchableOpacity>
     <TouchableOpacity style={[s.actionBtn,{backgroundColor:dialed?'#245C91':'#9AA7B4'},selectedItem==='dial-save'?{borderWidth:5,borderColor:'#E8A400'}:null]} onPress={()=>{if(dialed)selectTap('dial-save','Guardar contacto '+dialed,()=>onSaveContact?.(dialed));}} disabled={!dialed} accessibilityLabel="Guardar contacto">
-     <Text style={s.actionText}>＋ GUARDAR CONTACTO</Text>
+     <Text style={s.actionText} numberOfLines={2}>＋ GUARDAR CONTACTO</Text>
     </TouchableOpacity>
    </View>
    <Text style={s.hint}>Marca el número y toca LLAMAR. Mantén pulsado el 0 para el signo + y BORRAR para quitar todo. Si el número es de un contacto guardado, verás su nombre arriba.</Text>
@@ -183,8 +183,8 @@ const s=StyleSheet.create({
  keyRow:{flexDirection:'row',gap:10,marginTop:12},
  callBtn:{paddingVertical:20,borderRadius:16,alignItems:'center',marginTop:12,elevation:3},
  callText:{color:'#FFF',fontWeight:'900',fontSize:26},
- actionBtn:{flex:1,paddingVertical:18,borderRadius:14,alignItems:'center'},
- actionText:{color:'#FFF',fontWeight:'900',fontSize:19},
+ actionBtn:{flex:1,paddingVertical:18,paddingHorizontal:10,borderRadius:14,alignItems:'center',justifyContent:'center'},
+ actionText:{color:'#FFF',fontWeight:'900',fontSize:18,textAlign:'center'},
  hint:{color:'#536170',fontSize:15,textAlign:'center',marginTop:14,fontWeight:'700'},
  list:{padding:12,paddingBottom:24},
  filters:{flexDirection:'row',flexWrap:'wrap',gap:8,marginBottom:10},

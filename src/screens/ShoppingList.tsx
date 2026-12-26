@@ -587,7 +587,7 @@ export default function ShoppingList({
             accessibilityLabel="Nombre del producto"
           />
           <TouchableOpacity
-            style={s.step}
+            style={[s.step, s.micButton]}
             accessibilityLabel="Dictar producto por voz"
             onPress={async () => {
               onSpeak?.('Dictar producto');
@@ -841,7 +841,9 @@ const s = StyleSheet.create({
     marginVertical: 5,
   },
   nameRow: {flexDirection: 'row', gap: 8, alignItems: 'center'},
-  nameInput: {flex: 1},
+  // minWidth 0: sin esto el campo no se encoge por debajo de su ancho
+  // propio y empuja el botón de micrófono fuera de la pantalla.
+  nameInput: {flex: 1, flexShrink: 1, minWidth: 0},
   suggestion: {
     minHeight: 60,
     flexDirection: 'row',
@@ -882,6 +884,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  micButton: {flexShrink: 0},
   stepDisabled: {opacity: 0.35},
   stepText: {color: '#FFFFFF', fontSize: 34, fontWeight: '900'},
   qty: {fontSize: 32, fontWeight: '900', color: '#17354B', minWidth: 48, textAlign: 'center'},

@@ -134,27 +134,41 @@ function barra(x1: number, y1: number, x2: number, y2: number, grosor: number, c
 }
 
 /**
- * Arco de trazo grueso con extremos redondos, hecho de segmentitos.
- * Ángulos en grados con la y hacia abajo: -90 es arriba, 0 es a la derecha.
+ * Cápsula entre dos puntos con extremos semicirculares centrados en los
+ * puntos: para piezas cortas y anchas (los extremos del auricular),
+ * donde `barra` quedaría como una mancha casi redonda.
  */
-function arco(cx: number, cy: number, r: number, desde: number, hasta: number, grosor: number, color?: string): Shape[] {
-  const paso = 6;
-  const punto = (deg: number): [number, number] => [
-    cx + r * Math.cos((deg * Math.PI) / 180),
-    cy + r * Math.sin((deg * Math.PI) / 180),
-  ];
-  const formas: Shape[] = [];
-  for (let a = desde; a < hasta; a += paso) {
-    const [x1, y1] = punto(a);
-    const [x2, y2] = punto(Math.min(a + paso, hasta));
-    formas.push(barra(x1, y1, x2, y2, grosor, color));
-  }
-  return formas;
+function capsula(x1: number, y1: number, x2: number, y2: number, grosor: number, color?: string): Shape {
+  const largo = Math.hypot(x2 - x1, y2 - y1);
+  return {
+    x: (x1 + x2) / 2 - (largo + grosor) / 2, y: (y1 + y2) / 2 - grosor / 2,
+    w: largo + grosor, h: grosor, radius: 25, color,
+    rotate: (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI,
+  };
 }
 
 /** Círculo lleno centrado en (cx, cy). */
 function circulo(cx: number, cy: number, d: number, color?: string): Shape {
   return {x: cx - d / 2, y: cy - d / 2, w: d, h: d, radius: 25, color};
+}
+
+/**
+ * Arco de trazo grueso con extremos redondos, como silueta continua:
+ * círculos muy solapados del mismo color (paso = un sexto del grosor),
+ * así el borde queda liso a cualquier tamaño y no se ve segmentado
+ * como una oruga. Ángulos en grados con la y hacia abajo: -90 es
+ * arriba, 0 es a la derecha.
+ */
+function arco(cx: number, cy: number, r: number, desde: number, hasta: number, grosor: number, color?: string): Shape[] {
+  const largo = Math.abs(hasta - desde) * (Math.PI / 180) * r;
+  const pasos = Math.max(2, Math.ceil(largo / Math.max(1.2, grosor / 6)));
+  const formas: Shape[] = [];
+  for (let i = 0; i <= pasos; i++) {
+    const deg = desde + ((hasta - desde) * i) / pasos;
+    const rad = (deg * Math.PI) / 180;
+    formas.push(circulo(cx + r * Math.cos(rad), cy + r * Math.sin(rad), grosor, color));
+  }
+  return formas;
 }
 
 /** Anillo (círculo hueco) centrado en (cx, cy), con el trazo de la casa. */
@@ -172,14 +186,17 @@ const T = trazoIcono; // trazo común: 10 % del icono
  */
 function auricular(cx: number, cy: number, escala: number, color: string): Shape[] {
   const p = (x: number, y: number): [number, number] => [cx + (x - 50) * escala, cy + (y - 50) * escala];
-  const [ax, ay] = p(30, 70);
-  const formas = arco(ax, ay, 42 * escala, -102, 4, 15 * escala, color);
-  const [e1x, e1y] = p(6, 34);
-  const [e2x, e2y] = p(34, 18);
-  const [m1x, m1y] = p(66, 60);
-  const [m2x, m2y] = p(80, 86);
-  formas.push(barra(e1x, e1y, e2x, e2y, 23 * escala, color));
-  formas.push(barra(m1x, m1y, m2x, m2y, 23 * escala, color));
+  const [ax, ay] = p(28, 72);
+  // Cuerpo curvo continuo, grueso, del auricular (arriba a la izquierda)
+  // al micrófono (abajo a la derecha).
+  const formas = arco(ax, ay, 42 * escala, -100, 8, 22 * escala, color);
+  // Extremos anchos y cortos, pegados al cuerpo sin sobresalir.
+  const [e1x, e1y] = p(11, 35);
+  const [e2x, e2y] = p(29, 18);
+  const [m1x, m1y] = p(65, 63);
+  const [m2x, m2y] = p(83, 84);
+  formas.push(capsula(e1x, e1y, e2x, e2y, 26 * escala, color));
+  formas.push(capsula(m1x, m1y, m2x, m2y, 26 * escala, color));
   return formas;
 }
 
@@ -200,7 +217,7 @@ const SHAPES: Record<FerIconName, Dibujo> = {
     // Burbuja redonda con colita abajo a la izquierda y auricular dentro.
     anillo(52, 46, 78, 11, c),
     {x: 8, y: 68, w: 26, h: 26, triangle: 'down', color: c, rotate: 24},
-    ...auricular(52, 46, 0.58, c),
+    ...auricular(52, 47, 0.5, c),
   ],
   messages: c => [
     // Sobre con la solapa en V, sin salirse del marco.
@@ -319,13 +336,15 @@ const SHAPES: Record<FerIconName, Dibujo> = {
     anillo(50, 50, 84, T, c),
   ],
   bank: c => [
-    // Banco: techo, tres columnas y base.
-    {x: 7, y: 10, w: 86, h: 20, triangle: 'up', color: c},
-    circulo(50, 23, 8, '#FFFFFF'),
-    {x: 15, y: 38, w: 12, h: 38, radius: 8, color: c},
-    {x: 44, y: 38, w: 12, h: 38, radius: 8, color: c},
-    {x: 73, y: 38, w: 12, h: 38, radius: 8, color: c},
-    barra(11, 84, 89, 84, 11, c),
+    // Banco: techo, friso, tres columnas y base.
+    {x: 7, y: 8, w: 86, h: 20, triangle: 'up', color: c},
+    circulo(50, 21, 8, '#FFFFFF'),
+    barra(12, 34, 88, 34, 9, c),
+    {x: 16, y: 42, w: 11, h: 32, radius: 8, color: c},
+    {x: 44.5, y: 42, w: 11, h: 32, radius: 8, color: c},
+    {x: 73, y: 42, w: 11, h: 32, radius: 8, color: c},
+    barra(11, 82, 89, 82, 10, c),
+    barra(7, 93, 93, 93, 8, c),
   ],
   chrome: (c, mono) => [
     // Internet: anillo de tres colores y centro azul, como Chrome.
@@ -371,14 +390,12 @@ const SHAPES: Record<FerIconName, Dibujo> = {
     circulo(50, 50, 46, mono ? c : '#F2B705'),
   ],
   volume: c => [
-    // Bocina con dos ondas que salen a la derecha.
-    {x: 7, y: 38, w: 20, h: 24, radius: 12, color: c},
-    {x: 25, y: 30, w: 24, h: 40, triangle: 'right', color: c},
-    barra(27, 41, 49, 27, 13, c),
-    barra(27, 59, 49, 73, 13, c),
-    barra(49, 27, 49, 73, 13, c),
-    ...arco(54, 50, 17, -52, 52, 9, c),
-    ...arco(54, 50, 30, -52, 52, 9, c),
+    // Bocina: base a la izquierda y cono que se abre hacia la derecha,
+    // con dos ondas que salen de la boca.
+    {x: 6, y: 39, w: 17, h: 22, radius: 14, color: c},
+    {x: 21, y: 27, w: 27, h: 46, triangle: 'left', color: c},
+    ...arco(50, 50, 17, -50, 50, 9, c),
+    ...arco(50, 50, 30, -50, 50, 9, c),
   ],
   apps: (c, mono) => [
     // Cuadrícula de aplicaciones: cuatro cuadros redondeados.
