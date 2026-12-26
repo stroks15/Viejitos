@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {PRODUCTOS_MEXICANOS} from '../data/productosMexicanos';
+import PagedScreen from '../components/PagedScreen';
 
 type Item = {id: string; name: string; qty: number; price: number; bought: boolean};
 type Suggestion = {name: string; fromHistory: boolean};
@@ -517,6 +518,117 @@ export default function ShoppingList({
 
   const onDragState = (dragging: boolean) => setScrollEnabled(!dragging);
 
+  // Tarjeta de un producto de la lista. Se usa paginada (pantallas
+  // completas) y, solo mientras se edita un producto, sin paginar: el
+  // editor con las barras de pesos/centavos y GUARDAR mide más de 600 de
+  // alto y no cabe en una página; al guardar o cancelar vuelve el paginado.
+  const renderShoppingItem = (item: Item) => (
+    <View style={[s.item, editingId ? null : {flex: 1, marginBottom: 0}]}>
+              <View style={s.itemRow}>
+                <TouchableOpacity
+                  style={s.itemMain}
+                  accessibilityLabel={
+                    item.name + (item.bought ? ', comprado. Tocar para desmarcar' : ', sin comprar. Tocar para marcar comprado')
+                  }
+                  onPress={() => {
+                    onSpeak?.(item.name + (item.bought ? ' sin comprar' : ' comprado'));
+                    setItems(v =>
+                      v.map(x => (x.id === item.id ? {...x, bought: !x.bought} : x)),
+                    );
+                  }}>
+                  <Text style={[s.itemName, item.bought && s.strike]}>
+                    {item.bought ? '✓ ' : ''}
+                    {item.name}
+                  </Text>
+                  <Text style={s.meta}>
+                    {item.qty} × $ {item.price.toFixed(2)} = $ {(item.qty * item.price).toFixed(2)}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    onSpeak?.('Editar ' + item.name);
+                    startEdit(item);
+                  }}
+                  style={s.small}
+                  accessibilityLabel={'Editar ' + item.name}>
+                  <Text style={s.smallText}>EDITAR</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() =>
+                    selectTap('shop-delete:' + item.id, 'Quitar ' + item.name + ' de la lista', () =>
+                      setItems(v => v.filter(x => x.id !== item.id)),
+                    )
+                  }
+                  style={[
+                    s.small,
+                    s.deleteButton,
+                    selectedItem === 'shop-delete:' + item.id
+                      ? {borderWidth: 3, borderColor: '#E8A400'}
+                      : null,
+                  ]}
+                  accessibilityLabel={'Quitar ' + item.name + ' de la lista'}>
+                  <Text style={s.smallText}>✕</Text>
+                </TouchableOpacity>
+              </View>
+              {editingId === item.id ? (
+                <View style={s.editBox}>
+                  <Text style={s.label}>PIEZAS</Text>
+                  <View style={s.row}>
+                    <TouchableOpacity
+                      style={s.step}
+                      accessibilityLabel="Quitar una pieza"
+                      onPress={() => {
+                        const q = Math.max(1, editQty - 1);
+                        onSpeak?.(q + (q === 1 ? ' pieza' : ' piezas'));
+                        setEditQty(q);
+                      }}>
+                      <Text style={s.stepText}>−</Text>
+                    </TouchableOpacity>
+                    <Text style={s.qty}>{editQty}</Text>
+                    <TouchableOpacity
+                      style={s.step}
+                      accessibilityLabel="Agregar una pieza"
+                      onPress={() => {
+                        onSpeak?.(editQty + 1 + ' piezas');
+                        setEditQty(v => v + 1);
+                      }}>
+                      <Text style={s.stepText}>＋</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <MoneyPicker
+                    title="PRECIO POR PIEZA"
+                    announcePrefix={'Precio de ' + item.name}
+                    pesos={editPesos}
+                    centavos={editCentavos}
+                    onChange={(pesos, centavos) => {
+                      setEditPesos(pesos);
+                      setEditCentavos(centavos);
+                    }}
+                    onSpeak={onSpeak}
+                    onDragState={onDragState}
+                  />
+                  <View style={s.editButtons}>
+                    <TouchableOpacity
+                      style={[s.add, s.editButton]}
+                      accessibilityLabel={'Guardar cambios de ' + item.name}
+                      onPress={() => saveEdit(item)}>
+                      <Text style={s.addText}>GUARDAR</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[s.secondaryButton, s.editButton]}
+                      accessibilityLabel="Cancelar edición"
+                      onPress={() => {
+                        onSpeak?.('Edición cancelada');
+                        setEditingId(null);
+                      }}>
+                      <Text style={s.secondaryButtonText}>CANCELAR</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+  );
+
   return (
     <ScrollView
       scrollEnabled={scrollEnabled}
@@ -607,10 +719,19 @@ export default function ShoppingList({
         {suggestions.length > 0 ? (
           <View>
             <Text style={s.label}>¿ES UNO DE ESTOS? TOCA PARA COMPLETAR</Text>
-            {suggestions.map(suggestion => (
+            <View style={{height: Math.min(360, suggestions.length * 82 - 10)}}>
+              <PagedScreen style={{flex:1}}
+                items={suggestions}
+                itemHeight={72}
+                columns={1}
+                gap={10}
+                resetKey={name}
+                onSpeak={onSpeak}
+                keyExtractor={suggestion => suggestion.name}
+                empty={false}
+                renderItem={suggestion => (
               <TouchableOpacity
-                key={suggestion.name}
-                style={s.suggestion}
+                style={[s.suggestion, {flex: 1, marginTop: 0, minHeight: 72}]}
                 accessibilityLabel={'Completar con ' + suggestion.name}
                 onPress={() => {
                   setName(suggestion.name);
@@ -622,7 +743,9 @@ export default function ShoppingList({
                   <Text style={s.suggestionTag}>Ya lo agregaste</Text>
                 ) : null}
               </TouchableOpacity>
-            ))}
+                )}
+              />
+            </View>
           </View>
         ) : (
           <Text style={s.hint}>Empieza a escribir y te sugerimos productos para tocar.</Text>
@@ -702,112 +825,25 @@ export default function ShoppingList({
       {items.length === 0 ? (
         <Text style={s.empty}>Todavía no agregas productos a esta compra.</Text>
       ) : null}
-      {items.map(item => (
-        <View key={item.id} style={s.item}>
-          <View style={s.itemRow}>
-            <TouchableOpacity
-              style={s.itemMain}
-              accessibilityLabel={
-                item.name + (item.bought ? ', comprado. Tocar para desmarcar' : ', sin comprar. Tocar para marcar comprado')
-              }
-              onPress={() => {
-                onSpeak?.(item.name + (item.bought ? ' sin comprar' : ' comprado'));
-                setItems(v =>
-                  v.map(x => (x.id === item.id ? {...x, bought: !x.bought} : x)),
-                );
-              }}>
-              <Text style={[s.itemName, item.bought && s.strike]}>
-                {item.bought ? '✓ ' : ''}
-                {item.name}
-              </Text>
-              <Text style={s.meta}>
-                {item.qty} × $ {item.price.toFixed(2)} = $ {(item.qty * item.price).toFixed(2)}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                onSpeak?.('Editar ' + item.name);
-                startEdit(item);
-              }}
-              style={s.small}
-              accessibilityLabel={'Editar ' + item.name}>
-              <Text style={s.smallText}>EDITAR</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() =>
-                selectTap('shop-delete:' + item.id, 'Quitar ' + item.name + ' de la lista', () =>
-                  setItems(v => v.filter(x => x.id !== item.id)),
-                )
-              }
-              style={[
-                s.small,
-                s.deleteButton,
-                selectedItem === 'shop-delete:' + item.id
-                  ? {borderWidth: 3, borderColor: '#E8A400'}
-                  : null,
-              ]}
-              accessibilityLabel={'Quitar ' + item.name + ' de la lista'}>
-              <Text style={s.smallText}>✕</Text>
-            </TouchableOpacity>
-          </View>
-          {editingId === item.id ? (
-            <View style={s.editBox}>
-              <Text style={s.label}>PIEZAS</Text>
-              <View style={s.row}>
-                <TouchableOpacity
-                  style={s.step}
-                  accessibilityLabel="Quitar una pieza"
-                  onPress={() => {
-                    const q = Math.max(1, editQty - 1);
-                    onSpeak?.(q + (q === 1 ? ' pieza' : ' piezas'));
-                    setEditQty(q);
-                  }}>
-                  <Text style={s.stepText}>−</Text>
-                </TouchableOpacity>
-                <Text style={s.qty}>{editQty}</Text>
-                <TouchableOpacity
-                  style={s.step}
-                  accessibilityLabel="Agregar una pieza"
-                  onPress={() => {
-                    onSpeak?.(editQty + 1 + ' piezas');
-                    setEditQty(v => v + 1);
-                  }}>
-                  <Text style={s.stepText}>＋</Text>
-                </TouchableOpacity>
-              </View>
-              <MoneyPicker
-                title="PRECIO POR PIEZA"
-                announcePrefix={'Precio de ' + item.name}
-                pesos={editPesos}
-                centavos={editCentavos}
-                onChange={(pesos, centavos) => {
-                  setEditPesos(pesos);
-                  setEditCentavos(centavos);
-                }}
-                onSpeak={onSpeak}
-                onDragState={onDragState}
-              />
-              <View style={s.editButtons}>
-                <TouchableOpacity
-                  style={[s.add, s.editButton]}
-                  accessibilityLabel={'Guardar cambios de ' + item.name}
-                  onPress={() => saveEdit(item)}>
-                  <Text style={s.addText}>GUARDAR</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[s.secondaryButton, s.editButton]}
-                  accessibilityLabel="Cancelar edición"
-                  onPress={() => {
-                    onSpeak?.('Edición cancelada');
-                    setEditingId(null);
-                  }}>
-                  <Text style={s.secondaryButtonText}>CANCELAR</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : null}
+      {items.length === 0 ? null : editingId ? (
+        items.map(item => (
+          <React.Fragment key={item.id}>{renderShoppingItem(item)}</React.Fragment>
+        ))
+      ) : (
+        <View style={{height: Math.min(440, items.length * 98 - 10)}}>
+          <PagedScreen style={{flex:1}}
+            items={items}
+            itemHeight={88}
+            columns={1}
+            gap={10}
+            resetKey={items.length}
+            onSpeak={onSpeak}
+            keyExtractor={item => item.id}
+            empty={false}
+            renderItem={renderShoppingItem}
+          />
         </View>
-      ))}
+      )}
     </ScrollView>
   );
 }

@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Solo para «Hablar con FerOs»: escuchar comandos hablados. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <!-- required="false": el APK se instala también en teléfonos sin flash / cámara / telefonía. -->
@@ -28,6 +30,9 @@
     <queries>
       <intent>
         <action android:name="android.intent.action.TTS_SERVICE" />
+      </intent>
+      <intent>
+        <action android:name="android.speech.RecognitionService" />
       </intent>
       <intent>
         <action android:name="android.intent.action.MAIN" />

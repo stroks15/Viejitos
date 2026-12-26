@@ -18,6 +18,7 @@ class MainApplication : Application(), ReactApplication {
             PackageList(this).packages.apply {
               add(ContactsPackage())
               add(LauncherPackage())
+              add(VoicePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

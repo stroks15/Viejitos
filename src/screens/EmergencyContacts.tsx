@@ -9,9 +9,11 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import FerIcon, {type FerIconName} from '../components/FerIcon';
+import PagedScreen from '../components/PagedScreen';
 import type {PhoneContact} from './FullContacts';
 
 export type EmergencyAction = 'call' | 'wa-call' | 'wa-message' | 'sms';
@@ -40,6 +42,7 @@ type Props = {
 };
 
 const MAX = 20;
+const SLOT_INDEXES = Array.from({length: MAX}, (_, i) => i);
 
 const ACTIONS: {
   id: EmergencyAction;
@@ -101,10 +104,14 @@ const samePerson = (a: PhoneContact, b: PhoneContact) =>
     digitsOf(a.phoneNumbers[0] || '') === digitsOf(b.phoneNumbers[0] || ''));
 
 /**
- * Contactos de emergencia: hasta 20 personas en cuadrícula grande. Tocar la
- * foto dice en voz el nombre y la acción elegida, y luego la ejecuta.
- * Editar es un modo aparte (Editar/Listo) para que en uso normal tocar una
- * foto nunca edite por accidente.
+ * Contactos de emergencia: hasta 20 personas en cuadrícula paginada
+ * (PagedScreen, 2 columnas, sin desplazar: una página completa cada vez).
+ * En uso normal la tarjeta solo muestra la foto y el nombre EN GRANDE, sin
+ * distintivo ni texto de acción; toda la tarjeta es botón y al tocarla dice
+ * en voz «Nombre, acción» y la ejecuta (mecanismo onSelectTap, resaltado
+ * ámbar). La acción y Cambiar/Quitar solo se ven en modo Editar, que es un
+ * modo aparte (Editar/Listo) para que tocar una foto nunca edite por
+ * accidente.
  */
 export default function EmergencyContacts({
   slots,
@@ -132,7 +139,13 @@ export default function EmergencyContacts({
 
   const filled = slots.filter(Boolean).length;
   const full = filled >= MAX;
-  const nameSize = Math.max(19, Math.min(26, fontSize - 2));
+  // El nombre es el elemento principal de la tarjeta: notablemente grande.
+  const nameSize = Math.max(32, Math.min(40, fontSize + 8));
+  const nameLineHeight = Math.round(nameSize * 1.12);
+  // Alto acotado para PagedScreen (la pantalla padre desplaza, así que aquí
+  // se le da un alto concreto derivado de la ventana para que mida y pagine).
+  const {height: windowHeight} = useWindowDimensions();
+  const pagedHeight = Math.max(380, Math.min(620, windowHeight - 240));
 
   const c = contrast
     ? {bg: '#000000', card: '#171717', fg: '#FFFFFF', muted: '#EAEAEA', border: '#FFFFFF', head: '#000000'}
@@ -287,13 +300,21 @@ export default function EmergencyContacts({
         </TouchableOpacity>
       </View>
 
-      <View style={s.grid}>
-        {slots.map((slot, index) => {
+      <PagedScreen
+        items={SLOT_INDEXES}
+        columns={2}
+        itemHeight={editing ? 256 : 204}
+        gap={12}
+        onSpeak={onSpeak}
+        resetKey="emergencia"
+        style={{height: pagedHeight}}
+        keyExtractor={index => String(index)}
+        renderItem={index => {
+          const slot = slots[index] ?? null;
           const key = 'emergency:' + index;
           if (!slot) {
             return (
               <TouchableOpacity
-                key={index}
                 accessibilityRole="button"
                 accessibilityLabel={`Agregar contacto de emergencia, espacio ${index + 1}`}
                 style={[s.card, s.emptyCard, {backgroundColor: c.card, borderColor: contrast ? '#FFFFFF' : '#C9BFA6'}, sel(key)]}
@@ -301,57 +322,104 @@ export default function EmergencyContacts({
                 <View style={[s.plusCircle, {borderColor: contrast ? '#FFFFFF' : '#0D5C5C'}]}>
                   <Text style={[s.plus, {color: contrast ? '#FFFFFF' : '#0D5C5C'}]}>＋</Text>
                 </View>
-                <Text style={[s.emptyText, {color: c.fg}]}>Agregar</Text>
+                <Text style={[s.emptyText, {color: c.fg}]}>+ Agregar</Text>
                 <Text style={[s.emptySub, {color: c.muted}]}>Espacio {index + 1}</Text>
               </TouchableOpacity>
             );
           }
           const info = actionInfo(slot.action);
-          return (
-            <TouchableOpacity
-              key={index}
-              accessibilityRole="button"
-              accessibilityLabel={
-                editing
-                  ? `Editar a ${slot.contact.name}`
-                  : `${slot.contact.name}, ${info.voice}`
-              }
-              style={[s.card, {backgroundColor: c.card, borderColor: c.border}, sel(key)]}
-              onPress={() =>
-                editing
-                  ? selectTap(key, 'Editar a ' + slot.contact.name, () => {
+          const name = (
+            <Text
+              style={[s.name, {color: c.fg, fontSize: nameSize, lineHeight: nameLineHeight}]}
+              numberOfLines={2}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}>
+              {slot.contact.name}
+            </Text>
+          );
+          if (editing) {
+            // Solo en Editar se ve la acción, con Cambiar y Quitar en la tarjeta.
+            return (
+              <View
+                style={[
+                  s.card,
+                  {backgroundColor: c.card, borderColor: contrast ? '#FFFFFF' : '#FFB72B'},
+                  sel(key),
+                ]}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Editar a ${slot.contact.name}. Al tocar su foto: ${info.voice}`}
+                  style={s.cardMain}
+                  onPress={() =>
+                    selectTap(key, 'Editar a ' + slot.contact.name, () => {
                       setTargetIndex(index);
                       setStep('edit');
                     })
-                  : selectTap(key, `${slot.contact.name}, ${info.voice}`, () => onExecute(slot))
+                  }>
+                  {avatar(slot.contact, 60)}
+                  {name}
+                  <View
+                    style={[
+                      s.badge,
+                      {backgroundColor: contrast ? '#000000' : info.soft, borderColor: info.color},
+                    ]}>
+                    <FerIcon name={info.icon} size={20} color={info.color} />
+                    <Text style={[s.badgeText, {color: contrast ? '#FFFFFF' : '#17323B'}]}>
+                      {info.badge}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+                <View style={s.cardActions}>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Cambiar a ${slot.contact.name} o qué hace al tocar su foto`}
+                    style={[s.cardBtn, s.cardBtnChange, sel('emergency-change:' + index)]}
+                    onPress={() =>
+                      selectTap('emergency-change:' + index, 'Cambiar a ' + slot.contact.name, () => {
+                        setTargetIndex(index);
+                        setStep('edit');
+                      })
+                    }>
+                    <Text style={[s.cardBtnText, {color: '#0D5C5C'}]}>Cambiar</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quitar a ${slot.contact.name} de emergencia. No se borra de tu teléfono`}
+                    style={[s.cardBtn, s.cardBtnRemove, sel('remove-emergency:' + index)]}
+                    onPress={() =>
+                      selectTap(
+                        'remove-emergency:' + index,
+                        `Quitar a ${slot.contact.name} de emergencia. No se borra de tu teléfono`,
+                        () => {
+                          onSaveSlot(index, null);
+                          onSpeak?.(
+                            `${slot.contact.name} se quitó de emergencia. Sigue en tu agenda.`,
+                          );
+                        },
+                      )
+                    }>
+                    <Text style={[s.cardBtnText, {color: '#B23A12'}]}>Quitar</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          }
+          // Uso normal: foto grande y nombre en grande, sin distintivo ni
+          // texto de acción. Toda la tarjeta es el botón.
+          return (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`${slot.contact.name}, ${info.voice}`}
+              style={[s.card, {backgroundColor: c.card, borderColor: c.border}, sel(key)]}
+              onPress={() =>
+                selectTap(key, `${slot.contact.name}, ${info.voice}`, () => onExecute(slot))
               }>
               {avatar(slot.contact, 84)}
-              <Text
-                style={[s.name, {color: c.fg, fontSize: nameSize}]}
-                numberOfLines={2}
-                adjustsFontSizeToFit
-                minimumFontScale={0.75}>
-                {slot.contact.name}
-              </Text>
-              <View
-                style={[
-                  s.badge,
-                  {backgroundColor: contrast ? '#000000' : info.soft, borderColor: info.color},
-                ]}>
-                <FerIcon name={info.icon} size={20} color={info.color} />
-                <Text style={[s.badgeText, {color: contrast ? '#FFFFFF' : '#17323B'}]}>
-                  {info.badge}
-                </Text>
-              </View>
-              {editing ? (
-                <Text style={[s.editHint, {color: contrast ? '#FFB72B' : '#FF6B35'}]}>
-                  Toca para editar
-                </Text>
-              ) : null}
+              {name}
             </TouchableOpacity>
           );
-        })}
-      </View>
+        }}
+      />
 
       {full ? (
         <Text style={[s.fullNote, {color: c.muted}]}>
@@ -639,10 +707,8 @@ const s = StyleSheet.create({
   toolbarText: {flex: 1, fontSize: 16, fontWeight: '700', lineHeight: 22},
   editBtn: {borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14, elevation: 3},
   editBtnText: {color: '#FFFFFF', fontSize: 19, fontWeight: '900'},
-  grid: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12},
   card: {
-    width: '48%',
-    minHeight: 196,
+    flex: 1,
     borderRadius: 24,
     borderWidth: 2,
     alignItems: 'center',
@@ -650,9 +716,23 @@ const s = StyleSheet.create({
     padding: 12,
     elevation: 2,
   },
+  cardMain: {flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center'},
+  cardActions: {flexDirection: 'row', gap: 8, width: '100%', marginTop: 8},
+  cardBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  cardBtnChange: {backgroundColor: '#DDEEEA', borderColor: '#0D5C5C'},
+  cardBtnRemove: {backgroundColor: '#FFE9DF', borderColor: '#FF6B35'},
+  cardBtnText: {fontSize: 17, fontWeight: '900'},
   emptyCard: {borderStyle: 'dashed', borderWidth: 3},
   avatar: {alignItems: 'center', justifyContent: 'center'},
-  name: {fontWeight: '900', textAlign: 'center', marginTop: 8, lineHeight: 28},
+  name: {fontWeight: '900', textAlign: 'center', marginTop: 6, width: '100%'},
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -660,22 +740,21 @@ const s = StyleSheet.create({
     borderWidth: 2,
     borderRadius: 999,
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginTop: 9,
+    paddingVertical: 5,
+    marginTop: 7,
   },
   badgeText: {fontSize: 16, fontWeight: '900'},
-  editHint: {fontSize: 15, fontWeight: '900', marginTop: 8},
   plusCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 84,
+    height: 84,
+    borderRadius: 42,
     borderWidth: 3,
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
   },
   plus: {fontSize: 40, fontWeight: '900', lineHeight: 44},
-  emptyText: {fontSize: 22, fontWeight: '900', marginTop: 8},
+  emptyText: {fontSize: 26, fontWeight: '900', marginTop: 8},
   emptySub: {fontSize: 15, fontWeight: '700', marginTop: 2},
   fullNote: {fontSize: 16, fontWeight: '700', lineHeight: 23, marginTop: 14},
   backdrop: {

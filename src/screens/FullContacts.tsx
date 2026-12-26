@@ -1,5 +1,6 @@
 import React,{useMemo,useState} from 'react';
-import {ActivityIndicator,Alert,FlatList,Image,Linking,Modal,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import {ActivityIndicator,Alert,Image,Linking,Modal,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import PagedScreen from '../components/PagedScreen';
 
 export type PhoneContact={id:string;name:string;photoUri?:string;phoneNumbers:string[]};
 
@@ -46,9 +47,11 @@ export default function FullContacts({contacts,loading,error,onReload,onCall,onA
 
  const detailPhone=detail?.phoneNumbers[0]||'';
 
- // Lista virtualizada: solo se dibujan los contactos visibles. Antes se
- // dibujaba la agenda completa de golpe (con foto por contacto) y la app
- // se trababa hasta forzar cierre en agendas grandes.
+ // Paginado por pantallas completas: solo se dibujan los contactos de la
+ // página visible. Antes se dibujaba la agenda completa de golpe (con foto
+ // por contacto) y la app se trababa hasta forzar cierre en agendas grandes.
+ // La fila crece con la letra elegida para que nombre y número quepan.
+ const itemHeight=Math.max(72,Math.round(fontSize*1.2+40));
  return <View style={{flex:1}}>
   <TextInput value={search} onChangeText={setSearch} placeholder="Buscar por nombre o número" style={s.input}/>
   <Text style={s.count}>{contacts.length} contactos en la agenda</Text>
@@ -61,26 +64,29 @@ export default function FullContacts({contacts,loading,error,onReload,onCall,onA
    <TouchableOpacity style={s.retryBtn} onPress={()=>{onSpeak?.('Dar permiso o reintentar');onReload();}}><Text style={s.retryText}>DAR PERMISO / REINTENTAR</Text></TouchableOpacity>
   </View>:null}
   {!loading&&filtered.length===0?<Text style={s.empty}>{contacts.length===0?'La agenda está vacía. Agrega un contacto nuevo o revisa el permiso de contactos.':'No se encontró ningún contacto con esa búsqueda.'}</Text>:null}
-  <FlatList
-   data={filtered}
-   keyExtractor={c=>c.id}
-   initialNumToRender={12}
-   maxToRenderPerBatch={12}
-   windowSize={7}
-   removeClippedSubviews
-   getItemLayout={(_d,i)=>({length:82,offset:82*i,index:i})}
-   renderItem={({item:c})=>{
-    const phone=c.phoneNumbers[0]||'';
-    return <TouchableOpacity style={s.row} onPress={()=>{onSpeak?.(c.name);setDetail(c);}}>
-     <View style={s.avatar}><Text style={s.initial}>{c.name?.[0]?.toUpperCase()||'?'}</Text></View>
-     <View style={{flex:1}}>
-      <Text style={[s.name,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{c.name}</Text>
-      <Text style={s.phone} numberOfLines={1}>{phone||'Sin teléfono'}{c.phoneNumbers.length>1?`  ·  +${c.phoneNumbers.length-1} más`:''}</Text>
-     </View>
-     <Text style={s.chevron}>›</Text>
-    </TouchableOpacity>;
-   }}
-  />
+  <View style={{flex:1}}>
+   <PagedScreen style={{flex:1}}
+    items={filtered}
+    itemHeight={itemHeight}
+    columns={1}
+    gap={10}
+    resetKey={search}
+    onSpeak={onSpeak}
+    keyExtractor={c=>c.id}
+    empty={false}
+    renderItem={c=>{
+     const phone=c.phoneNumbers[0]||'';
+     return <TouchableOpacity style={[s.row,{height:itemHeight,marginBottom:0}]} onPress={()=>{onSpeak?.(c.name);setDetail(c);}}>
+      <View style={s.avatar}><Text style={s.initial}>{c.name?.[0]?.toUpperCase()||'?'}</Text></View>
+      <View style={{flex:1}}>
+       <Text style={[s.name,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{c.name}</Text>
+       <Text style={s.phone} numberOfLines={1}>{phone||'Sin teléfono'}{c.phoneNumbers.length>1?`  ·  +${c.phoneNumbers.length-1} más`:''}</Text>
+      </View>
+      <Text style={s.chevron}>›</Text>
+     </TouchableOpacity>;
+    }}
+   />
+  </View>
   <Modal visible={detail!==null} transparent animationType="slide" onRequestClose={()=>setDetail(null)}>
    <View style={s.backdrop}><View style={s.modal}>
     <Text style={s.modalTitle}>FICHA DEL CONTACTO</Text>

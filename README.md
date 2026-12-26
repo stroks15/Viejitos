@@ -95,3 +95,9 @@ Funciones aún no implementadas: radio FM propia y `ROLE_DIALER` como aplicació
 ## Radio sin FM
 
 Si el teléfono no tiene aplicación de radio FM, el botón RADIO no se queda en un aviso vacío: ofrece buscar radio en vivo en internet (se abre fuera de FerOs, en YouTube) o elegir una aplicación instalada en Ajustes → Aplicaciones de los botones.
+
+## Emergencia, páginas completas y Hablar con FerOs
+
+- Contactos de emergencia: hasta 20 personas con el nombre en grande; tocar cualquier parte de la tarjeta (foto o nombre) dice en voz «Nombre, acción» y ejecuta lo elegido (llamar directo, llamada por WhatsApp abriendo su chat, chat de WhatsApp o app de mensajes). La acción no se muestra en la tarjeta en uso normal; solo se ve al agregar o en Editar.
+- Listas por pantallas completas: Inicio, contactos, emergencia, notificaciones, WhatsApp, recientes, alarmas, medicinas, compras, galería y mensajes muestran solo los elementos que caben legibles en pantalla, con indicador «Desliza hacia abajo para ver más», «Página X de Y» y botones Ver más/Volver. Deslizar hacia abajo muestra los siguientes sin repetir los anteriores.
+- Hablar con FerOs: botón en Inicio; escucha con el reconocimiento de voz de Android en español (permiso de micrófono explicado), entiende comandos para todas las funciones, pide confirmación SÍ/NO antes de llamar, crear o comprar, y responde paso a paso preguntas típicas de cómo usar la app. Sin micrófono o sin reconocimiento, botones grandes y campo para escribir el comando.
