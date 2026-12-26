@@ -8,19 +8,21 @@ import QuickControls from './src/screens/QuickControls';
 import UnifiedInbox from './src/screens/UnifiedInbox';
 import PhoneDialer,{type CallLogEntry} from './src/screens/PhoneDialer';
 import FullContacts from './src/screens/FullContacts';
+import EmergencyContacts,{type EmergencyAction,type EmergencyShortcut} from './src/screens/EmergencyContacts';
 import MedicineReminders,{type Reminder} from './src/screens/MedicineReminders';
 import PhotoGallery from './src/screens/PhotoGallery';
 import ShoppingList from './src/screens/ShoppingList';
 import FerIcon,{ICON_NAMES,ICON_LABELS,type FerIconName} from './src/components/FerIcon';
 import Alarms,{type AlarmItem,nextAlarmTime,formatAlarmTime} from './src/screens/Alarms';
+import PagedScreen from './src/components/PagedScreen';
+import TalkToFerOs from './src/screens/TalkToFerOs';
+import {normalize as normalizeVoice,type VoiceIntent} from './src/voice/ferosVoice';
 import type {SmsMessage} from './src/types/family';
 
 type Video={videoId:string;title:string;publishedAt:string;thumbnail:string};
 type Feed={channelTitle:string;videos:Video[]};
 type PhoneContact={id:string;name:string;photoUri?:string;phoneNumbers:string[]};
-type EmergencyAction='call'|'wa-call'|'sms'|'wa-message';
-type EmergencyShortcut={contact:PhoneContact;action:EmergencyAction};
-const ContactsNative=NativeModules.ContactsModule as {getContacts:()=>Promise<PhoneContact[]>;pickContact?:()=>Promise<PhoneContact|null>;addContact?:()=>Promise<boolean>;openContact?:(id:string)=>Promise<boolean>} | undefined;
+const ContactsNative=NativeModules.ContactsModule as {getContacts:()=>Promise<PhoneContact[]>;pickContact?:()=>Promise<PhoneContact|null>;addContact?:()=>Promise<boolean>;addContactWithNumber?:(number:string)=>Promise<boolean>;openContact?:(id:string)=>Promise<boolean>} | undefined;
 type AppInfo={label:string;packageName:string;icon?:string};
 type WaNote={key:string;packageName:string;appName?:string;sender:string;text:string;time:number};
 type MissedCall={number:string;name:string;count:number;timestamp:number};
@@ -61,9 +63,9 @@ export default function App(){
  const [visibleApps,setVisibleApps]=useState(APPS.map(a=>a[0]));
  const [extraHomeApps,setExtraHomeApps]=useState<string[]>([]),[homeOrder,setHomeOrder]=useState(APPS.map(a=>a[0])),[homePicker,setHomePicker]=useState(false),[channelSearch,setChannelSearch]=useState('');
  const [settingsLoaded,setSettingsLoaded]=useState(false);
- const [contacts,setContacts]=useState<PhoneContact[]>([]),[contactsLoading,setContactsLoading]=useState(false),[contactsError,setContactsError]=useState(''),[contactsPage,setContactsPage]=useState(0);
+ const [contacts,setContacts]=useState<PhoneContact[]>([]),[contactsLoading,setContactsLoading]=useState(false),[contactsError,setContactsError]=useState('');
+ const contactsCacheAt=useRef(0),contactsLoadingRef=useRef(false),contactsRef=useRef<PhoneContact[]>([]);contactsRef.current=contacts;
  const [emergencySlots,setEmergencySlots]=useState<(EmergencyShortcut|null)[]>(Array(20).fill(null));
- const [contactSlotIndex,setContactSlotIndex]=useState<number|null>(null),[pendingContact,setPendingContact]=useState<PhoneContact|null>(null),[contactChooser,setContactChooser]=useState(false),[actionChooser,setActionChooser]=useState(false);
  const [apps,setApps]=useState<AppInfo[]>([]),[appMap,setAppMap]=useState<Record<string,string>>({}),[pickFor,setPickFor]=useState<string|null>(null),[appSearch,setAppSearch]=useState('');
  const [torchOn,setTorchOn]=useState(false),[notifAccess,setNotifAccess]=useState(false),[notes,setNotes]=useState<WaNote[]>([]),[insets,setInsets]=useState<Insets>({top:0,bottom:0,left:0,right:0});
  const lastTap=useRef(0),lastTapKey=useRef(''),pageRef=useRef(0);pageRef.current=page;
@@ -80,7 +82,8 @@ export default function App(){
  const [activeFeature,setActiveFeature]=useState<'medicine'|'gallery'|'gallery-pick'|'shopping'|'alarms'|'help'|null>(null),[medicinePhotoDraft,setMedicinePhotoDraft]=useState('');
  const [highBrightness,setHighBrightness]=useState(false),[notifOpen,setNotifOpen]=useState(false),[homeScrollY,setHomeScrollY]=useState(0);
  const [stripAlarms,setStripAlarms]=useState<AlarmItem[]>([]),[stripMedicines,setStripMedicines]=useState<Reminder[]>([]);
- const scroll=useRef<ScrollView>(null),contactsScroll=useRef<ScrollView>(null),width=Dimensions.get('window').width-insets.left-insets.right;
+ const [talkVisible,setTalkVisible]=useState(false);
+ const scroll=useRef<ScrollView>(null),width=Dimensions.get('window').width-insets.left-insets.right;
  useEffect(()=>{const t=setInterval(()=>setTime(new Date()),1000);return()=>clearInterval(t);},[]);
  useEffect(()=>{const safeParse=(raw:string|null|undefined)=>{try{return raw?JSON.parse(raw):undefined;}catch{return undefined;}};const safeObj=(raw:string|null|undefined)=>{const v=safeParse(raw);return v&&typeof v==='object'&&!Array.isArray(v)?v:undefined;};const safeArr=(raw:string|null|undefined)=>{const v=safeParse(raw);return Array.isArray(v)?v:undefined;};AsyncStorage.multiGet(['yt.channels','yt.endpoint','yt.anon','font','contrast','voice','quickLinks','consultName','consultPhone','consultUrl','visibleApps','appMap','extraHomeApps','homeOrder','emergencySlots','tileSizes','singleTap','appAliases','appColors','contactRelationships','ringtoneProtection','autoSpeaker','iconOverrides','highBrightness']).then(rows=>{const v=Object.fromEntries(rows);{const saved=safeArr(v['yt.channels']);if(saved)setChannels(Array.from({length:MAX_CHANNELS},(_,i)=>typeof saved[i]==='string'?saved[i]:''));}if(v['yt.endpoint'])setEndpoint(v['yt.endpoint']!);if(v['yt.anon'])setAnon(v['yt.anon']!);if(v.font){const f=Number(v.font);if(Number.isFinite(f))setFont(Math.max(24,Math.min(48,f)));}if(v.contrast)setContrast(v.contrast==='true');if(v.voice)setVoice(v.voice==='true');{const links=safeArr(v.quickLinks);if(links)setQuickLinks(Array.from({length:QUICK_LINKS},(_,i)=>typeof links[i]==='string'?links[i]:''));}if(v.consultName!==null)setConsultName(v.consultName||'');if(v.consultPhone!==null)setConsultPhone(v.consultPhone||'');if(v.consultUrl!==null)setConsultUrl(v.consultUrl||'');{const saved=safeArr(v.visibleApps);if(saved)setVisibleApps(APPS.map(a=>a[0]).filter(name=>saved.includes(name)));}{const m=safeObj(v.appMap);if(m)setAppMap(m);}{const a=safeArr(v.extraHomeApps);if(a)setExtraHomeApps(a.filter((x:any)=>typeof x==='string'));}{const order=safeArr(v.homeOrder);if(order)setHomeOrder([...order.filter((n:any)=>typeof n==='string'&&APPS.some(a=>a[0]===n)),...APPS.map(a=>a[0]).filter(name=>!order.includes(name))]);}{const saved=safeArr(v.emergencySlots);if(saved)setEmergencySlots(Array.from({length:20},(_,i)=>{const sl=saved[i];return sl&&typeof sl==='object'&&sl.contact&&typeof sl.contact.name==='string'&&Array.isArray(sl.contact.phoneNumbers)&&['call','wa-call','sms','wa-message'].includes(sl.action)?sl:null;}));}{const m=safeObj(v.tileSizes);if(m)setTileSizes(m);}if(v.singleTap)setSingleTap(v.singleTap==='true');{const m=safeObj(v.appAliases);if(m)setAppAliases(m);}{const m=safeObj(v.appColors);if(m)setAppColors(m);}{const m=safeObj(v.contactRelationships);if(m)setContactRelationships(m);}if(v.ringtoneProtection)setRingtoneProtection(v.ringtoneProtection==='true');if(v.autoSpeaker)setAutoSpeaker(v.autoSpeaker==='true');{const m=safeObj(v.iconOverrides);if(m)setIconOverrides(Object.fromEntries(Object.entries(m).filter(([,x])=>typeof x==='string'&&(ICON_NAMES as string[]).includes(x))) as Record<string,FerIconName>);}if(v.highBrightness)setHighBrightness(v.highBrightness==='true');setSettingsLoaded(true);}).catch(()=>setSettingsLoaded(true));},[]);
  useEffect(()=>{if(!settingsLoaded||Platform.OS!=='android'||firstLaunchPermissionFlow.current)return;firstLaunchPermissionFlow.current=true;(async()=>{try{const key='feros.firstPermissions.v1';if(await AsyncStorage.getItem(key)==='done')return;const permissions:any[]=[PermissionsAndroid.PERMISSIONS.READ_CONTACTS,PermissionsAndroid.PERMISSIONS.CALL_PHONE,PermissionsAndroid.PERMISSIONS.READ_CALL_LOG,PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,PermissionsAndroid.PERMISSIONS.READ_SMS];if(Platform.Version>=33){permissions.push('android.permission.POST_NOTIFICATIONS' as any,'android.permission.READ_MEDIA_IMAGES' as any);}else{permissions.push(PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE);}await PermissionsAndroid.requestMultiple(permissions);await AsyncStorage.setItem(key,'done');try{const isDialer=await Launcher?.isDefaultDialer?.();if(isDialer===false&&Launcher?.requestDefaultDialerRole){await Launcher.requestDefaultDialerRole();}}catch{}try{const access=await Launcher?.isNotificationAccessGranted?.();if(access===false){Alert.alert('Activar notificaciones','Para mostrar avisos importantes de WhatsApp, mensajes y otras aplicaciones, permite el acceso de notificaciones de FerOs abues.',[{text:'Ahora no',style:'cancel'},{text:'Autorizar',onPress:()=>{void Launcher?.openNotificationAccessSettings?.().catch(()=>{});}}]);}}catch{}}catch{}})();},[settingsLoaded]);
@@ -98,21 +101,36 @@ export default function App(){
  const PAGE_NAMES=['Inicio','Contactos','Notificaciones','Videos','Ajustes','WhatsApp'];
  useEffect(()=>{scroll.current?.scrollTo({x:pageRef.current*width,animated:false});},[width]);
  const voiceRef=useRef(true);voiceRef.current=voice;
- const loadContacts=async()=>{
-  if(Platform.OS!=='android'){setContactsError('La agenda nativa solo está disponible en Android.');return;}
-  if(!ContactsNative){setContactsError('El lector de contactos no está incluido en esta compilación.');return;}
-  setContactsLoading(true);setContactsError('');
+ // Contactos sin trabarse: la agenda se guarda en caché (sin fotos) y se
+ // muestra de inmediato al abrir. La lectura nativa solo se repite si la
+ // caché venció (24 h), si la persona toca Actualizar o tras agregar un
+ // contacto. Antes se releía toda la agenda en cada apertura y la lista
+ // completa se dibujaba de golpe, lo que trababa la app hasta forzar cierre.
+ const CONTACTS_CACHE_KEY='feros.contactsCache.v1';
+ const CONTACTS_CACHE_TTL=24*60*60*1000;
+ useEffect(()=>{(async()=>{try{const raw=await AsyncStorage.getItem(CONTACTS_CACHE_KEY);if(!raw)return;const v=JSON.parse(raw);if(v&&typeof v.at==='number'&&Array.isArray(v.contacts)){const list=v.contacts.filter((c:any)=>c&&typeof c.id==='string'&&typeof c.name==='string'&&Array.isArray(c.phoneNumbers)).map((c:any)=>({id:c.id,name:c.name,phoneNumbers:c.phoneNumbers.filter((n:any)=>typeof n==='string')}));if(list.length){contactsCacheAt.current=v.at;setContacts(list);}}}catch{}})();},[]);
+ const loadContacts=async(force=false)=>{
+  if(contactsLoadingRef.current)return;
+  if(!force&&contactsRef.current.length>0&&Date.now()-contactsCacheAt.current<CONTACTS_CACHE_TTL)return;
+  if(Platform.OS!=='android'){if(contactsRef.current.length===0)setContactsError('La agenda nativa solo está disponible en Android.');return;}
+  if(!ContactsNative){if(contactsRef.current.length===0)setContactsError('El lector de contactos no está incluido en esta compilación.');return;}
+  contactsLoadingRef.current=true;
+  if(contactsRef.current.length===0)setContactsLoading(true);
   try{
    let granted=await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
-   if(!granted)granted=(await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_CONTACTS,{title:'Permitir acceso a contactos',message:'FerOs abues necesita permiso para mostrar los nombres, fotografías y teléfonos de tu agenda. Los datos permanecen en este teléfono.',buttonPositive:'Permitir',buttonNegative:'Ahora no'}))===PermissionsAndroid.RESULTS.GRANTED;
-   if(!granted){setContactsError('Permiso no concedido. Pulsa “Dar permiso” para volver a solicitarlo desde Android.');return;}
+   if(!granted&&(force||contactsRef.current.length===0))granted=(await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_CONTACTS,{title:'Permitir acceso a contactos',message:'FerOs abues necesita permiso para mostrar los nombres y teléfonos de tu agenda. Los datos permanecen en este teléfono.',buttonPositive:'Permitir',buttonNegative:'Ahora no'}))===PermissionsAndroid.RESULTS.GRANTED;
+   if(!granted){if(contactsRef.current.length===0)setContactsError('Permiso no concedido. Pulsa “Dar permiso” para volver a solicitarlo desde Android.');return;}
    const list=await ContactsNative.getContacts();
-   setContacts(list);setContactsPage(0);
-   if(voice)say(`Se cargaron ${list.length} contactos`);
-  }catch(error){setContactsError(error instanceof Error?error.message:'No se pudieron cargar los contactos.');}
-  finally{setContactsLoading(false);}
+   const light=list.map(c=>({id:c.id,name:c.name,phoneNumbers:c.phoneNumbers||[]}));
+   setContacts(light);setContactsError('');
+   contactsCacheAt.current=Date.now();
+   AsyncStorage.setItem(CONTACTS_CACHE_KEY,JSON.stringify({at:contactsCacheAt.current,contacts:light})).catch(()=>{});
+   if(force&&voice)say(`Agenda actualizada: ${light.length} contactos`);
+  }catch(error){if(contactsRef.current.length===0)setContactsError(error instanceof Error?error.message:'No se pudieron cargar los contactos.');}
+  finally{contactsLoadingRef.current=false;setContactsLoading(false);}
  };
- useEffect(()=>{if(page===1&&contacts.length===0&&!contactsLoading)void loadContacts();},[page]);
+ const ensureContacts=()=>{void loadContacts(false);};
+ useEffect(()=>{if(page===1)ensureContacts();},[page]);
  const [contactsTab,setContactsTab]=useState<'all'|'emergency'>('all');
  const [callLog,setCallLog]=useState<CallLogEntry[]>([]),[callLogLoading,setCallLogLoading]=useState(false),[phoneVisible,setPhoneVisible]=useState(false),[dialerInitialNumber,setDialerInitialNumber]=useState('');
  const loadCallLog=async()=>{
@@ -132,16 +150,19 @@ export default function App(){
   Alert.alert('Teléfono del sistema','No se encontró otra aplicación de teléfono en este teléfono. Usa el teclado de FerOs para llamar.');
  };
  const addToEmergency=(contact:PhoneContact)=>{
+  const digits=(n:string)=>n.replace(/\D/g,'').replace(/^00/,'');
+  const dup=emergencySlots.findIndex(s=>s&&(s.contact.id===contact.id||(!!digits(s.contact.phoneNumbers[0]||'')&&digits(s.contact.phoneNumbers[0]||'')===digits(contact.phoneNumbers[0]||''))));
+  if(dup>=0){Alert.alert('Ya está en emergencia',contact.name+' ya está en el espacio '+(dup+1)+' de emergencia. Puedes cambiar qué hace al tocar su foto desde la pestaña EMERGENCIA, en Editar.');return;}
   const free=emergencySlots.findIndex(s=>s===null);
   if(free<0){Alert.alert('Sin espacio libre','Los 20 espacios de emergencia ya están ocupados. Quita uno para agregar a '+contact.name+'.');return;}
   setEmergencySlots(old=>old.map((s,i)=>i===free?{contact,action:'call'}:s));
-  Alert.alert('Agregado a emergencia',contact.name+' quedó en el espacio '+(free+1)+' con llamada telefónica. Puedes cambiar la acción desde EDITAR / QUITAR.');
+  Alert.alert('Agregado a emergencia',contact.name+' quedó en el espacio '+(free+1)+' con llamada telefónica. Puedes cambiar qué hace al tocar su foto desde la pestaña EMERGENCIA, en Editar.');
  };
- const addNewContact=async()=>{
+ const addNewContact=async(number?:string)=>{
   try{
-   const ok=await ContactsNative?.addContact?.();
+   const ok=number&&ContactsNative?.addContactWithNumber?await ContactsNative.addContactWithNumber(number):await ContactsNative?.addContact?.();
    if(ok===false){Alert.alert('Agregar contacto','No se pudo abrir el formulario de contactos del sistema.');return;}
-   setTimeout(()=>{void loadContacts();},1500);
+   setTimeout(()=>{void loadContacts(true);},2500);
   }catch{Alert.alert('Agregar contacto','No se pudo abrir el formulario de contactos del sistema.');}
  };
  const openContactDetail=async(id:string)=>{
@@ -275,28 +296,90 @@ export default function App(){
  };
 
  const once=(fn:()=>void)=>()=>{const now=Date.now();if(now-lastTap.current<DEBOUNCE_MS)return;lastTap.current=now;fn();};
- const openEmergencyAction=(slot:EmergencyShortcut)=>{const raw=slot.contact.phoneNumbers[0]||'';const phone=raw.replace(/[^+0-9]/g,'');if(!phone){Alert.alert(slot.contact.name,'Este contacto no tiene un número telefónico.');return;}const digits=phone.replace(/\D/g,'');const waNumber=digits.length===10?'52'+digits:digits;if(slot.action==='call'){void callContact(phone);return;}if(slot.action==='sms'){Linking.openURL('smsto:'+phone).catch(()=>Alert.alert('Mensajes','No se pudo abrir la aplicación de mensajes.'));return;}if(slot.action==='wa-message'){Linking.openURL('https://wa.me/'+waNumber).catch(()=>Alert.alert('WhatsApp','No se pudo abrir el chat.'));return;}Alert.alert('Llamada por WhatsApp','Se abrirá el chat de '+slot.contact.name+'. Para iniciar la llamada, toca el icono de teléfono dentro de WhatsApp.',[{text:'ABRIR CHAT',onPress:()=>Linking.openURL('https://wa.me/'+waNumber).catch(()=>{})},{text:'CANCELAR',style:'cancel'}]);};
- const selectEmergencyContact=(contact:PhoneContact)=>{setPendingContact(contact);setContactChooser(false);setActionChooser(true);};
- const pickSystemContact=async(index:number)=>{
-  setContactSlotIndex(index);
-  try{
-   if(!ContactsNative?.pickContact)throw new Error('El selector nativo no está disponible.');
-   const contact=await ContactsNative.pickContact();
-   if(!contact)return;
-   if(!contact.phoneNumbers?.length){Alert.alert(contact.name,'Este contacto no tiene un número telefónico. Elige otro contacto.');return;}
-   setPendingContact(contact);
-   setActionChooser(true);
-  }catch(error){
-   Alert.alert('Agenda del teléfono','No se pudo abrir el selector de Android. Puedes elegir el contacto desde la lista de respaldo.',[{text:'CANCELAR',style:'cancel'},{text:'VER CONTACTOS',onPress:()=>{if(contacts.length===0)void loadContacts();setContactChooser(true);}}]);
-  }
+ // Acciones de emergencia. Llamada directa: con permiso CALL_PHONE marca;
+ // sin permiso abre el teléfono del sistema con el número (callContact).
+ // WhatsApp: enlace oficial con número internacional normalizado; WhatsApp
+ // no permite iniciar una llamada por enlace, así que la llamada por
+ // WhatsApp abre el chat y avisa que toque el icono de teléfono. Si
+ // WhatsApp no está instalado se dice claro y se ofrece llamar o mensaje.
+ // Mensajes abre la app de SMS con el número puesto. Ningún permiso extra
+ // para WhatsApp ni mensajes.
+ const waInternational=(raw:string)=>{
+  let digits=raw.replace(/\D/g,'').replace(/^00/,'');
+  if(digits.length===10)digits='52'+digits;
+  else if(digits.length===13&&digits.startsWith('521'))digits='52'+digits.slice(3);
+  return digits;
  };
- const saveEmergencyAction=(action:EmergencyAction)=>{if(contactSlotIndex===null||!pendingContact)return;setEmergencySlots(old=>old.map((slot,i)=>i===contactSlotIndex?{contact:pendingContact,action}:slot));setPendingContact(null);setContactSlotIndex(null);setActionChooser(false);};
- const actionLabel=(action:EmergencyAction)=>({call:'llamada telefónica','wa-call':'llamada por WhatsApp',sms:'mensaje SMS','wa-message':'mensaje por WhatsApp'}[action]);
- const twoTap=(key:string,label:string,fn:()=>void)=>{const now=Date.now();if(now-lastTap.current<DEBOUNCE_MS)return;lastTap.current=now;lastTapKey.current=key;Vibration.vibrate(12);if(singleTap){setSelectedItem(null);if(voice)say(label);fn();return;}if(selectedItem!==key){setSelectedItem(key);if(voice)say(label);return;}setSelectedItem(null);fn();};
+ const openWhatsAppChat=async(slot:EmergencyShortcut):Promise<boolean>=>{
+  const waNumber=waInternational(slot.contact.phoneNumbers[0]||'');
+  if(!waNumber)return false;
+  try{if(await Linking.canOpenURL('whatsapp://send?phone='+waNumber)){await Linking.openURL('whatsapp://send?phone='+waNumber);return true;}}catch{}
+  try{await Linking.openURL('https://wa.me/'+waNumber);return true;}catch{return false;}
+ };
+ const whatsappMissing=(slot:EmergencyShortcut)=>{
+  const phone=(slot.contact.phoneNumbers[0]||'').replace(/[^+0-9]/g,'');
+  Alert.alert('WhatsApp no está instalado','En este teléfono no se encontró WhatsApp para comunicarte con '+slot.contact.name+'. Puedes llamarle por teléfono o enviarle un mensaje.',[
+   {text:'LLAMAR',onPress:()=>{void callContact(phone);}},
+   {text:'MENSAJE',onPress:()=>{Linking.openURL('smsto:'+phone).catch(()=>Alert.alert('Mensajes','No se pudo abrir la aplicación de mensajes.'));}},
+   {text:'CANCELAR',style:'cancel'},
+  ]);
+ };
+ const openEmergencyAction=(slot:EmergencyShortcut)=>{
+  const phone=(slot.contact.phoneNumbers[0]||'').replace(/[^+0-9]/g,'');
+  if(!phone){Alert.alert(slot.contact.name,'Este contacto no tiene un número telefónico. Edítalo en Emergencia y elige a otra persona.');return;}
+  if(slot.action==='call'){void callContact(phone);return;}
+  if(slot.action==='sms'){
+   Linking.openURL('smsto:'+phone).catch(()=>Linking.openURL('sms:'+phone).catch(()=>Alert.alert('Mensajes','No se pudo abrir la aplicación de mensajes. Puedes llamarle por teléfono.',[{text:'LLAMAR',onPress:()=>{void callContact(phone);}},{text:'CANCELAR',style:'cancel'}])));
+   return;
+  }
+  if(slot.action==='wa-message'){
+   void openWhatsAppChat(slot).then(ok=>{if(!ok)whatsappMissing(slot);});
+   return;
+  }
+  // Llamada por WhatsApp: primero comprobar que WhatsApp existe.
+  void (async()=>{
+   let installed=false;
+   try{installed=await Linking.canOpenURL('whatsapp://send?phone='+waInternational(phone));}catch{}
+   if(!installed&&Launcher){try{installed=(await Launcher.getInstalledApps()).some(a=>WHATSAPP_PKGS.includes(a.packageName));}catch{}}
+   if(!installed){whatsappMissing(slot);return;}
+   Alert.alert('Llamada por WhatsApp','Se abrirá el chat de '+slot.contact.name+' en WhatsApp. Para llamarle, toca el icono de teléfono arriba del chat.',[
+    {text:'ABRIR CHAT',onPress:()=>{void openWhatsAppChat(slot).then(ok=>{if(!ok)whatsappMissing(slot);});}},
+    {text:'CANCELAR',style:'cancel'},
+   ]);
+  })();
+ };
+ const pickSystemContact=async():Promise<PhoneContact|null>=>{
+  if(!ContactsNative?.pickContact)throw new Error('El selector nativo no está disponible.');
+  const contact=await ContactsNative.pickContact();
+  return contact||null;
+ };
+ // Primer toque: resalta el elemento, dice su nombre en voz alta y abre
+ // tras una pausa breve para alcanzarlo a escuchar (sin voz abre de
+ // inmediato). Tocar otro elemento cancela la apertura pendiente y dice el
+ // nuevo. Excepción de seguridad: lo destructivo o irreversible (quitar,
+ // borrar, restablecer, limpiar historial) pide un segundo toque de
+ // confirmación después de decir qué pasará.
+ const pendingOpen=useRef<ReturnType<typeof setTimeout>|null>(null);
+ const CONFIRM_KEYS=/(^|[-:])(remove|delete|reset|clear)([-:]|$)/;
+ const twoTap=(key:string,label:string,fn:()=>void)=>{
+  const now=Date.now();
+  if(now-lastTap.current<DEBOUNCE_MS&&lastTapKey.current===key)return;
+  lastTap.current=now;lastTapKey.current=key;Vibration.vibrate(12);
+  if(pendingOpen.current){clearTimeout(pendingOpen.current);pendingOpen.current=null;}
+  if(CONFIRM_KEYS.test(key)){
+   if(selectedItem!==key){setSelectedItem(key);if(voice)say(label+'. Toca otra vez para confirmar.');return;}
+   setSelectedItem(null);fn();return;
+  }
+  setSelectedItem(key);
+  if(voice)say(label);
+  const delay=voice?Math.min(1400,550+label.length*22):0;
+  if(delay===0){setSelectedItem(null);fn();return;}
+  pendingOpen.current=setTimeout(()=>{pendingOpen.current=null;setSelectedItem(null);fn();},delay);
+ };
  const refreshInsets=()=>{if(Platform.OS!=='android')return;if(Launcher)Launcher.getInsets().then(setInsets).catch(()=>{});else setInsets(o=>({...o,top:StatusBar.currentHeight||0}));};
  const refreshNative=async()=>{
   refreshInsets();
-  try{const ok=await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);if(ok&&contactsError&&!contactsLoading)void loadContacts();}catch{}
+  try{const ok=await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);if(ok&&contactsError)ensureContacts();}catch{}
   if(!Launcher)return;
   try{setTorchOn(await Launcher.isTorchOn());}catch{}
   try{setNotifAccess(await Launcher.isNotificationAccessGranted());}catch{}
@@ -315,7 +398,7 @@ export default function App(){
   refreshRef.current();const t=setTimeout(()=>refreshInsets(),700);
   // Número que llegó por un ACTION_DIAL entrante (otra app pidió marcar y
   // Android resolvió a FerOs): abrir el marcador interno con el número puesto.
-  const openDialWith=(n:string)=>{if(!n)return;setDialerInitialNumber(n);setPhoneVisible(true);void loadCallLog();if(contacts.length===0)void loadContacts();};
+  const openDialWith=(n:string)=>{if(!n)return;setDialerInitialNumber(n);setPhoneVisible(true);void loadCallLog();ensureContacts();};
   void Launcher?.takePendingDialNumber?.().then(openDialWith).catch(()=>{});
   const dialSub=DeviceEventEmitter.addListener('LauncherDial',(e:{number?:string})=>openDialWith(e?.number||''));
   const st=AppState.addEventListener('change',s=>{if(s==='active')refreshRef.current();});
@@ -382,7 +465,7 @@ export default function App(){
  const tile=(name:string,glyph:string,i:number,inHome=false)=>{
    const assigned=apps.find(a=>a.packageName===appMap[name]);const isTorch=name==='LINTERNA';const lit=isTorch&&torchOn;
    const label=appAliases['builtin:'+name]||name;
-   return <SoftAppCard key={name} label={lit?'Linterna encendida':label} glyph={glyph} lit={lit} selected={selectedItem==='tile:'+name} editing={inHome&&editHome} removeSelected={selectedItem==='remove-tile:'+name} onRemove={()=>twoTap('remove-tile:'+name,'Quitar '+label+' de Inicio',()=>{setVisibleApps(old=>old.filter(x=>x!==name));if(voice)say(label+' se quitó de Inicio. Puedes volver a agregarlo con Agregar aplicación.');})} iconName={iconOverrides['builtin:'+name]||iconFor(name)} icon={assigned?.icon?'data:image/png;base64,'+assigned.icon:undefined} color="#315D86" onPress={()=>twoTap('tile:'+name,label,()=>{setAllAppsVisible(false);if(name==='CONTACTOS'){setContactsTab('all');go(1);}else if(name==='LLAMAR'){setPhoneVisible(true);void loadCallLog();if(contacts.length===0)void loadContacts();}else if(name==='WHATSAPP')go(5);else if(name==='MEDICINAS')setActiveFeature('medicine');else if(name==='GALERÍA')setActiveFeature('gallery');else if(name==='COMPRAS')setActiveFeature('shopping');else if(name==='ALARMAS')setActiveFeature('alarms');else if(name==='AYUDA')setActiveFeature('help');else if(isTorch)void toggleTorch();else void openTileApp(name);})}/>;
+   return <SoftAppCard key={name} label={lit?'Linterna encendida':label} glyph={glyph} lit={lit} selected={selectedItem==='tile:'+name} editing={inHome&&editHome} removeSelected={selectedItem==='remove-tile:'+name} onRemove={()=>twoTap('remove-tile:'+name,'Quitar '+label+' de Inicio',()=>{setVisibleApps(old=>old.filter(x=>x!==name));if(voice)say(label+' se quitó de Inicio. Puedes volver a agregarlo con Agregar aplicación.');})} iconName={iconOverrides['builtin:'+name]||iconFor(name)} icon={assigned?.icon?'data:image/png;base64,'+assigned.icon:undefined} color="#315D86" onPress={()=>twoTap('tile:'+name,label,()=>{setAllAppsVisible(false);if(name==='CONTACTOS'){setContactsTab('all');go(1);}else if(name==='LLAMAR'){setPhoneVisible(true);void loadCallLog();ensureContacts();}else if(name==='WHATSAPP')go(5);else if(name==='MEDICINAS')setActiveFeature('medicine');else if(name==='GALERÍA')setActiveFeature('gallery');else if(name==='COMPRAS')setActiveFeature('shopping');else if(name==='ALARMAS')setActiveFeature('alarms');else if(name==='AYUDA')setActiveFeature('help');else if(isTorch)void toggleTorch();else void openTileApp(name);})}/>;
   };
  const MENU_THEMES=[
   {icon:'apps' as FerIconName,title:'INICIO',subtitle:'Tus aplicaciones más usadas, en botones grandes.',bg:'#DCEEFF',band:'#B9D9F7',band2:'#8FC1F2',accent:'#1D5FA8'},
@@ -413,6 +496,126 @@ export default function App(){
  ];
  const moveHomeApp=(name:string,delta:number)=>setHomeOrder(old=>{const list=old.filter(x=>APPS.some(a=>a[0]===x));const i=list.indexOf(name),j=i+delta;if(i<0||j<0||j>=list.length)return list;const next=[...list];[next[i],next[j]]=[next[j],next[i]];return next;});
  const openYouTubeSearch=()=>{const q=channelSearch.trim();if(!q){Alert.alert('Buscar canal','Escribe el nombre del canal que deseas encontrar.');return;}Linking.openURL('https://www.youtube.com/results?search_query='+encodeURIComponent(q)).catch(()=>Alert.alert('YouTube','No se pudo abrir la búsqueda.'));};
+ // «Hablar con FerOs»: ejecuta la intención del motor de voz con las
+ // funciones reales de la app. Lo importante (llamar, crear, comprar)
+ // pide confirmación SÍ/NO: la pantalla reenvía con confirmed:true.
+ const findContactByVoice=(query:string)=>{
+  const q=normalizeVoice(query||'').trim();if(!q)return null;
+  const exact=contacts.find(c=>normalizeVoice(c.name)===q);
+  if(exact)return exact;
+  return contacts.find(c=>normalizeVoice(c.name).includes(q)||q.includes(normalizeVoice(c.name)))||null;
+ };
+ const openFeatureByVoice=(feature:string)=>{
+  setTalkVisible(false);
+  switch(feature){
+   case 'inicio':case 'hoy':go(0);return;
+   case 'telefono':setPhoneVisible(true);void loadCallLog();ensureContacts();return;
+   case 'whatsapp':go(5);return;
+   case 'mensajes':void openTileApp('MENSAJES');return;
+   case 'contactos':setContactsTab('all');go(1);return;
+   case 'emergencia':goEmergency();return;
+   case 'camara':void openTileApp('CÁMARA');return;
+   case 'galeria':setActiveFeature('gallery');return;
+   case 'radio':void openTileApp('RADIO');return;
+   case 'youtube':go(3);return;
+   case 'calculadora':void openTileApp('CALCULADORA');return;
+   case 'compras':setActiveFeature('shopping');return;
+   case 'medicinas':setActiveFeature('medicine');return;
+   case 'alarmas':setActiveFeature('alarms');return;
+   case 'aplicaciones':setAllAppsVisible(true);return;
+   case 'ajustes':go(4);return;
+   case 'notificaciones':go(2);return;
+   case 'ayuda':setActiveFeature('help');return;
+   case 'controles':go(0);setQuickPanelVisible(true);return;
+   default:go(0);
+  }
+ };
+ const handleVoiceCommand=(intent:VoiceIntent,_raw:string)=>{
+  const confirmed=!!intent.confirmed;
+  if(intent.type==='open'){openFeatureByVoice(String(intent.feature||'inicio'));return;}
+  if(intent.type==='torch'){
+   const want=!!intent.on;
+   if(want!==torchOn)void toggleTorch();
+   return {reply:want?'Linterna encendida.':'Linterna apagada.'};
+  }
+  if(intent.type==='volume'){
+   if(intent.dir==='down')return {reply:'Para bajar el volumen usa los botones del costado del teléfono. Te abro los controles.' ,helpFeature:'controles'};
+   void Launcher?.setMusicVolumeMax?.().then(()=>setVolumeLow(false)).catch(()=>{});
+   return {reply:'Volumen al máximo.'};
+  }
+  if(intent.type==='brightness'){
+   const want=intent.dir!=='down';setHighBrightness(want);
+   return {reply:want?'Brillo alto encendido.':'Brillo normal.'};
+  }
+  if(intent.type==='call'||intent.type==='whatsappChat'){
+   const query=String(intent.query||'');
+   const digits=query.replace(/\D/g,'');
+   const contact=findContactByVoice(query);
+   const phone=contact?.phoneNumbers[0]||(digits.length>=7?digits:'');
+   const name=contact?.name||phone;
+   if(!phone)return {reply:'No encontré a '+query+' en tu agenda. Te abro Contactos para que lo busques.',helpFeature:'contactos'};
+   if(!confirmed)return {needsConfirm:(intent.type==='call'?'Voy a llamar a ':'Voy a abrir el chat de WhatsApp de ')+name+', ¿sí o no?'};
+   setTalkVisible(false);
+   if(intent.type==='call'){void callContact(phone);}
+   else{const wa=waInternational(phone);Linking.openURL('whatsapp://send?phone='+wa).catch(()=>Linking.openURL('https://wa.me/'+wa).catch(()=>Alert.alert('WhatsApp','No se pudo abrir WhatsApp.')));}
+   return;
+  }
+  if(intent.type==='createAlarm'||intent.type==='createMedicine'){
+   const hour=Number(intent.hour),minute=Number(intent.minute||0);
+   if(!Number.isInteger(hour)||hour<0||hour>23)return {reply:'No entendí la hora. Dime por ejemplo: pon una alarma a las seis y media de la mañana.'};
+   const label=String(intent.label||intent.name||(intent.type==='createAlarm'?'Alarma':'Medicina'));
+   const horaTxt=String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0');
+   if(!confirmed)return {needsConfirm:'Voy a crear '+(intent.type==='createAlarm'?'la alarma ':'el recordatorio de medicina ')+'«'+label+'» a las '+horaTxt+', ¿sí o no?'};
+   void (async()=>{
+    try{
+     if(intent.type==='createAlarm'){
+      const raw=await AsyncStorage.getItem('feros.alarms.v1');const list=raw?JSON.parse(raw):[];
+      const item={id:'voz-'+Date.now(),name:label,hour,minute,days:[0,1,2,3,4,5,6],enabled:true};
+      const at=nextAlarmTime(item as AlarmItem);
+      if(at)await scheduleAlarmNative(item as AlarmItem,at);
+      await AsyncStorage.setItem('feros.alarms.v1',JSON.stringify([...(Array.isArray(list)?list:[]),item]));
+     }else{
+      const raw=await AsyncStorage.getItem('feros.medicine.v1');const list=raw?JSON.parse(raw):[];
+      const item={id:'voz-'+Date.now(),name:label,dose:'',hour,minute,days:[0,1,2,3,4,5,6],kind:'medicine'};
+      await AsyncStorage.setItem('feros.medicine.v1',JSON.stringify([...(Array.isArray(list)?list:[]),item]));
+      const at=new Date();at.setHours(hour,minute,0,0);if(at.getTime()<=Date.now())at.setDate(at.getDate()+1);
+      await Launcher?.scheduleMedicineAlarm?.(item.id,item.name,item.dose,at.getTime(),undefined,JSON.stringify(item.days),'medicine').catch(()=>{});
+     }
+     refreshNative();
+    }catch{}
+   })();
+   return {reply:'Listo, quedó a las '+horaTxt+'.'};
+  }
+  if(intent.type==='addShopping'){
+   const product=String(intent.product||'').trim();
+   if(!product)return {reply:'No entendí qué producto. Dime por ejemplo: agrega tortillas de maíz.'};
+   const price=typeof intent.price==='number'?intent.price:0;
+   if(!confirmed)return {needsConfirm:'Voy a agregar «'+product+'» a tu lista de compras'+(price>0?' por $'+price.toFixed(2):'')+', ¿sí o no?'};
+   void (async()=>{
+    try{
+     const raw=await AsyncStorage.getItem('feros.shopping.v1');const v=raw?JSON.parse(raw):{};
+     const items=Array.isArray(v.items)?v.items:[];
+     items.push({id:'voz-'+Date.now(),name:product,qty:1,price,bought:false});
+     const history=Array.isArray(v.history)?v.history:[];
+     await AsyncStorage.setItem('feros.shopping.v1',JSON.stringify({budget:typeof v.budget==='string'?v.budget:'',items,history:[product,...history.filter((h:string)=>h!==product)].slice(0,200)}));
+    }catch{}
+   })();
+   return {reply:'Listo, agregué '+product+' a tu lista.',helpFeature:'compras'};
+  }
+  if(intent.type==='info'){
+   if(intent.topic==='hora')return {reply:'Son las '+time.toLocaleTimeString('es-MX',{hour:'numeric',minute:'2-digit',hour12:true})+'.'};
+   if(intent.topic==='fecha')return {reply:'Hoy es '+time.toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'long'})+'.'};
+   if(intent.topic==='bateria')return {reply:deviceStatus.battery>0?'La batería va en '+deviceStatus.battery+' por ciento.':'No pude leer la batería en este momento.'};
+   if(intent.topic==='avisos')return {reply:stripItems.length?'Tienes '+stripItems.length+(stripItems.length===1?' aviso: ':' avisos. El primero: ')+stripItems[0].title+'.':'No tienes avisos nuevos.',helpFeature:'notificaciones'};
+   if(intent.topic==='hoy'){
+    const parts:string[]=[];
+    if(nextStripAlarm)parts.push('alarma '+nextStripAlarm.a.name+' a las '+formatAlarmTime(nextStripAlarm.a.hour,nextStripAlarm.a.minute));
+    if(nextMedicine)parts.push((nextMedicine.r.kind==='appointment'?'cita ':'medicina ')+nextMedicine.r.name);
+    return {reply:parts.length?'Lo próximo de hoy: '+parts.join(' y ')+'.':'Hoy no tienes alarmas ni medicinas próximas.'};
+   }
+  }
+  return {reply:'No te entendí. Puedes decirme: llama a alguien, abre compras, pon una alarma, o pregúntame cómo hacer algo.'};
+ };
  return <View style={[styles.root,{backgroundColor:dark?bg:MENU_THEMES[page].bg,paddingTop:insets.top+4,paddingLeft:insets.left,paddingRight:insets.right}]} >
   {!dark?['#FFFFFF',MENU_THEMES[page].bg].map((color,index)=><View key={'pastel-gradient-'+index} pointerEvents="none" style={{position:'absolute',left:0,right:0,top:0,height:Dimensions.get('window').height*(index===0?0.32:0.55),backgroundColor:color,opacity:index===0?0.75:0.45}}/>):null}
   <StatusBar hidden={true} translucent={true} backgroundColor="transparent" barStyle={dark?'light-content':'dark-content'}/>
@@ -459,6 +662,10 @@ export default function App(){
       <Text style={styles.notifAll}>VER TODAS LAS NOTIFICACIONES →</Text>
      </TouchableOpacity>
     </View>:null}
+     <TouchableOpacity accessibilityRole="button" accessibilityLabel="Hablar con FerOs. Toca y te escucho" style={{backgroundColor:'#FF6B35',borderRadius:22,minHeight:78,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:12,marginTop:12,elevation:4,borderWidth:selectedItem==='talk-feros'?5:0,borderColor:'#FFB72B'}} onPress={()=>twoTap('talk-feros','Hablar con FerOs',()=>setTalkVisible(true))}>
+      <Text style={{fontSize:34}}>🎤</Text>
+      <View><Text style={{color:'#FFFFFF',fontSize:24,fontWeight:'900'}}>Hablar con FerOs</Text><Text style={{color:'#FFF3E8',fontSize:16,fontWeight:'700'}}>Toca y te escucho</Text></View>
+     </TouchableOpacity>
     <TouchableOpacity accessibilityRole="button" accessibilityLabel="Ir a Contactos de emergencia" onPress={()=>twoTap('swipe-emergency','Contactos de emergencia',goEmergency)} style={styles.swipeHint}>
      <Text style={styles.swipeHintText}>Desliza a la izquierda · Emergencia</Text>
      <View style={styles.pagerDots}><View style={[styles.pagerDot,styles.pagerDotActive]}/><View style={styles.pagerDot}/><Text style={styles.pagerText}>1 de 2</Text></View>
@@ -478,7 +685,7 @@ export default function App(){
      </TouchableOpacity>
     </View>
     {visibleApps.length===0&&extraHomeApps.length===0?<Text style={styles.emptyHome}>Inicio está vacío. Toca «EDITAR INICIO» y luego «＋ AGREGAR APLICACIÓN» para poner tus botones, o abre «APLICACIONES» para ver todo.</Text>:null}
-<View style={styles.grid}>{homeOrder.map(name=>APPS.find(a=>a[0]===name)).filter((a):a is string[]=>!!a&&visibleApps.includes(a[0])).map((a,i)=>tile(a[0],a[1],i,true))}{extraHomeApps.map((pkg,index)=>{const a=apps.find(x=>x.packageName===pkg);if(!a)return null;const label=appAliases[pkg]||a.label;return <SoftAppCard key={pkg} label={label} glyph="▣" selected={selectedItem==='extra:'+pkg} editing={editHome} removeSelected={selectedItem==='remove-extra:'+pkg} onRemove={()=>twoTap('remove-extra:'+pkg,'Quitar '+label+' de Inicio',()=>{setExtraHomeApps(old=>old.filter(x=>x!==pkg));if(voice)say(label+' se quitó de Inicio. Puedes volver a agregarlo con Agregar aplicación.');})} iconName={iconOverrides[pkg]} icon={a.icon?'data:image/png;base64,'+a.icon:undefined} color="#315D86" onPress={()=>twoTap('extra:'+pkg,label,()=>{if(Launcher?.speakAndOpenApp)void Launcher.speakAndOpenApp(label,pkg).catch(()=>openPackages([pkg]));else void openPackages([pkg]);})}/>;})}</View><Text style={[styles.moreBelow,{opacity:Math.max(0,1-homeScrollY/160)}]}>Más abajo ↓</Text>
+<PagedScreen style={{height:Math.max(360,Math.min(640,Dimensions.get('window').height-430))}} columns={2} gap={12} itemHeight={editHome?230:170} resetKey={editHome?'edit':'home'} onSpeak={t=>{if(voice)say(t);}} items={[...homeOrder.map(name=>APPS.find(a=>a[0]===name)).filter((a):a is string[]=>!!a&&visibleApps.includes(a[0])).map(a=>({kind:'builtin' as const,name:a[0],glyph:a[1]})),...extraHomeApps.map(pkg=>({kind:'extra' as const,name:pkg,glyph:'▣'}))]} keyExtractor={it=>it.kind+':'+it.name} renderItem={(it,i)=>it.kind==='builtin'?tile(it.name,it.glyph,i,true):(()=>{const a=apps.find(x=>x.packageName===it.name);if(!a)return <View/>;const label=appAliases[it.name]||a.label;return <SoftAppCard label={label} glyph="▣" selected={selectedItem==='extra:'+it.name} editing={editHome} removeSelected={selectedItem==='remove-extra:'+it.name} onRemove={()=>twoTap('remove-extra:'+it.name,'Quitar '+label+' de Inicio',()=>{setExtraHomeApps(old=>old.filter(x=>x!==it.name));if(voice)say(label+' se quitó de Inicio. Puedes volver a agregarlo con Agregar aplicación.');})} iconName={iconOverrides[it.name]} icon={a.icon?'data:image/png;base64,'+a.icon:undefined} color="#315D86" onPress={()=>twoTap('extra:'+it.name,label,()=>{if(Launcher?.speakAndOpenApp)void Launcher.speakAndOpenApp(label,it.name).catch(()=>openPackages([it.name]));else void openPackages([it.name]);})}/>;})()} />
     <TouchableOpacity style={[styles.refresh,{backgroundColor:'#315D86',minHeight:58,justifyContent:'center'}]} onPress={()=>twoTap('quick-panel',quickPanelVisible?'Cerrar controles rápidos':'Controles rápidos',()=>setQuickPanelVisible(v=>!v))}>
      <Text style={styles.white}>⚡  CONTROLES RÁPIDOS {quickPanelVisible?'▲':'▼'}</Text>
     </TouchableOpacity>{quickPanelVisible?<QuickControls torchOn={torchOn} onAction={(id,label)=>twoTap('quick:'+id,label,()=>{if(id==='flash')void toggleTorch();else if(id==='volume')void Launcher?.setMusicVolumeMax?.().then(()=>setVolumeLow(false));else void Launcher?.openSystemPanel?.(id);})}/>:null}
@@ -494,36 +701,14 @@ export default function App(){
      <TouchableOpacity style={[styles.action,{backgroundColor:contactsTab==='all'?'#16834A':'#687582'}]} onPress={()=>twoTap('contacts-all','Todos los contactos',()=>setContactsTab('all'))}><Text style={styles.white}>TODOS</Text></TouchableOpacity>
      <TouchableOpacity style={[styles.action,{backgroundColor:contactsTab==='emergency'?'#16834A':'#687582'}]} onPress={()=>twoTap('contacts-emergency','Contactos de emergencia',()=>setContactsTab('emergency'))}><Text style={styles.white}>EMERGENCIA</Text></TouchableOpacity>
     </View>
-    {contactsTab==='all'?<FullContacts contacts={contacts} loading={contactsLoading} error={contactsError} onReload={loadContacts} onCall={callContact} onAddEmergency={addToEmergency} onAddNew={addNewContact} onOpenContact={openContactDetail} fontSize={font} onSelectTap={twoTap} selectedItem={selectedItem} onSpeak={s=>{if(voice)say(s);}}/>:<>
-    {title('CONTACTOS DE EMERGENCIA')}
-    <Text style={{color:muted,fontSize:Math.max(18,font-5),fontWeight:'900',marginBottom:10}}>Toca una vez para escuchar. Toca otra vez el mismo botón para llamar o enviar un mensaje. Hasta 20 personas.</Text>
-    {contactsLoading?<ActivityIndicator size="large" color="#1976D2"/>:null}
-    <View style={styles.row}>
-     <TouchableOpacity style={[styles.action,{backgroundColor:'#245C91',opacity:contactsPage===0?0.45:1}]} disabled={contactsPage===0} onPress={()=>{if(voice)say('Página anterior de emergencia');const next=Math.max(0,contactsPage-1);setContactsPage(next);contactsScroll.current?.scrollTo({y:next*Math.max(300,Dimensions.get('window').height-290),animated:true});}}><Text style={styles.white}>↑ ANTERIOR</Text></TouchableOpacity>
-     <Text style={{color:fg,fontWeight:'900',fontSize:17}}>PÁGINA {contactsPage+1} DE 5</Text>
-     <TouchableOpacity style={[styles.action,{backgroundColor:'#245C91',opacity:contactsPage===4?0.45:1}]} disabled={contactsPage===4} onPress={()=>{if(voice)say('Página siguiente de emergencia');const next=Math.min(4,contactsPage+1);setContactsPage(next);contactsScroll.current?.scrollTo({y:next*Math.max(300,Dimensions.get('window').height-290),animated:true});}}><Text style={styles.white}>SIGUIENTE ↓</Text></TouchableOpacity>
-    </View>
-    {contactsError?<View style={[styles.card,{backgroundColor:'rgba(255,255,255,0.94)'}]}><Text style={{color:'#17212B',fontWeight:'900',fontSize:18}}>{contactsError}</Text><TouchableOpacity style={styles.refresh} onPress={()=>twoTap('retry-contacts','Volver a cargar contactos',loadContacts)}><Text style={styles.white}>DAR PERMISO / REINTENTAR</Text></TouchableOpacity></View>:null}
-    <ScrollView ref={contactsScroll} style={{height:Math.max(300,Dimensions.get('window').height-290)}} nestedScrollEnabled pagingEnabled snapToInterval={Math.max(300,Dimensions.get('window').height-290)} decelerationRate="fast" disableIntervalMomentum showsVerticalScrollIndicator={false} onMomentumScrollEnd={e=>{const pageIndex=Math.max(0,Math.min(4,Math.round(e.nativeEvent.contentOffset.y/Math.max(300,Dimensions.get('window').height-290))));setContactsPage(pageIndex);setSelectedItem(null);}}>
-     {Array.from({length:5},(_,p)=><View key={p} style={{height:Math.max(300,Dimensions.get('window').height-290),justifyContent:'center',paddingVertical:8}}>
-      <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:10}}>
-       {emergencySlots.slice(p*4,p*4+4).map((slot,local)=>{const index=p*4+local;const key='emergency:'+index;const active=selectedItem===key;return <TouchableOpacity key={index} accessibilityRole="button" accessibilityLabel={slot?slot.contact.name+' '+actionLabel(slot.action):'Agregar contacto de emergencia'} style={{width:'48%',height:Math.max(126,(Dimensions.get('window').height-360)/2),borderRadius:22,borderWidth:active?6:3,borderColor:active?'#FFD600':'#245C91',backgroundColor:slot?'rgba(224,250,242,0.97)':'rgba(255,255,255,0.96)',alignItems:'center',justifyContent:'center',padding:10,elevation:active?8:2,transform:[{scale:active?1.025:1}]}} onPress={()=>{if(!slot){twoTap(key,'Agregar contacto de emergencia',()=>{void pickSystemContact(index);});return;}twoTap(key,slot.contact.name+', '+actionLabel(slot.action),()=>openEmergencyAction(slot));}}>
-        {slot?.contact.photoUri?<Image source={{uri:slot.contact.photoUri}} style={{width:76,height:76,borderRadius:38,marginBottom:6}}/>:null}
-        <Text style={{fontSize:slot?Math.max(20,font-2):68,fontWeight:'900',color:slot?'#123B48':'#16834A',textAlign:'center'}} numberOfLines={2}>{slot?slot.contact.name:'＋'}</Text>
-        {slot?<><Text style={{fontSize:16,fontWeight:'900',color:'#145B54',marginTop:5}}>{({call:'☎ LLAMAR','wa-call':'🟢 WHATSAPP','sms':'✉ SMS','wa-message':'💬 WHATSAPP'})[slot.action]}</Text><TouchableOpacity onPress={()=>twoTap('emergency-edit:'+index,'Editar '+slot.contact.name,()=>Alert.alert('Editar '+slot.contact.name,'Elige una opción.',[{text:'Ver ficha del contacto',onPress:()=>{setDetailContact(slot.contact);setRelationshipDraft(contactRelationships[slot.contact.id]||'');}},
-   {text:'Cambiar acción',onPress:()=>{setContactSlotIndex(index);setPendingContact(slot.contact);setActionChooser(true);}}, {text:'Cambiar contacto',onPress:()=>{setContactSlotIndex(index);setContactChooser(true);}},{text:'Eliminar',style:'destructive',onPress:()=>setEmergencySlots(old=>old.map((v,i)=>i===index?null:v))},{text:'Cancelar',style:'cancel'}]))}><Text style={{color:'#9B1C1C',fontWeight:'900',fontSize:15,marginTop:7}}>EDITAR / QUITAR</Text></TouchableOpacity></>:<Text style={{fontSize:17,fontWeight:'900',color:'#145B54'}}>AGREGAR CONTACTO</Text>}
-       </TouchableOpacity>;})}
-      </View>
-      <Text style={{color:'#17212B',fontWeight:'900',fontSize:18,textAlign:'center',marginTop:8}}>PÁGINA {p+1} DE 5 · DESLIZA HACIA ARRIBA PARA VER MÁS</Text>
-     </View>)}
-    </ScrollView>
-
-    <TouchableOpacity style={[styles.refresh,{marginTop:12}]} onPress={()=>twoTap('refresh-contacts','Actualizar agenda de contactos',loadContacts)}><Text style={styles.white}>ACTUALIZAR AGENDA</Text></TouchableOpacity></>}
+    {contactsTab==='all'?<View style={{height:Math.max(440,Dimensions.get('window').height-340)}}><FullContacts contacts={contacts} loading={contactsLoading} error={contactsError} onReload={()=>void loadContacts(true)} onCall={callContact} onAddEmergency={addToEmergency} onAddNew={addNewContact} onOpenContact={openContactDetail} fontSize={font} onSelectTap={twoTap} selectedItem={selectedItem} onSpeak={s=>{if(voice)say(s);}}/></View>:<>
+    <EmergencyContacts slots={emergencySlots} contacts={contacts} contactsLoading={contactsLoading} contactsError={contactsError} fontSize={font} contrast={contrast} selectedItem={selectedItem} onSelectTap={twoTap} onSpeak={t=>{if(voice)say(t);}} onExecute={openEmergencyAction} onSaveSlot={(index,slot)=>setEmergencySlots(old=>old.map((v,i)=>i===index?slot:v))} onPickSystemContact={pickSystemContact} onEnsureContacts={ensureContacts} onReloadContacts={()=>void loadContacts(true)} onViewContact={contact=>{setDetailContact(contact);setRelationshipDraft(contactRelationships[contact.id]||'');}}/>
+    <TouchableOpacity style={[styles.refresh,{marginTop:12}]} onPress={()=>twoTap('refresh-contacts','Actualizar agenda de contactos',()=>void loadContacts(true))}><Text style={styles.white}>ACTUALIZAR AGENDA</Text></TouchableOpacity></>}
    </ScrollView>
    <ScrollView nestedScrollEnabled style={{width}} contentContainerStyle={{padding:16}}>{menuHeader(2)}
     <TouchableOpacity style={[styles.refresh,{backgroundColor:'#245C91'}]} onPress={()=>twoTap('notif-access','Activar acceso a notificaciones',grantNotifAccess)}><Text style={styles.white}>{notifAccess?'ADMINISTRAR PERMISO DE NOTIFICACIONES':'ACTIVAR NOTIFICACIONES'}</Text></TouchableOpacity>
     {!notifAccess?<View style={[styles.card,{backgroundColor:card}]}><Text style={{color:fg,fontWeight:'800',fontSize:Math.max(16,font-6)}}>Para ver aquí tus mensajes, activa el acceso a notificaciones de FerOs abues.</Text><Text style={{color:muted,marginTop:8}}>Si Android indica “Ajuste restringido”, abre Información de la app, pulsa ⋮ y elige “Permitir ajustes restringidos”.</Text><TouchableOpacity style={[styles.refresh,{marginTop:12}]} onPress={()=>twoTap('notif-access','Activar acceso a notificaciones',grantNotifAccess)}><Text style={styles.white}>ACTIVAR ACCESO A NOTIFICACIONES</Text></TouchableOpacity><TouchableOpacity style={[styles.refresh,{backgroundColor:'#245C91',marginBottom:0}]} onPress={()=>twoTap('app-settings','Abrir información de la aplicación',()=>{Launcher?.openAppSettings().catch(()=>{});})}><Text style={styles.white}>INFORMACIÓN DE LA APP</Text></TouchableOpacity></View>:null}
-    <View style={[styles.card,{backgroundColor:card}]}>{notes.length?notes.map(noteRow):<Text style={{color:fg}}>{notifAccess?'No hay notificaciones recientes.':'Activa el acceso en Android para consultar tus notificaciones.'}</Text>}</View>
+    <View style={[styles.card,{backgroundColor:card}]}>{notes.length?<PagedScreen style={{height:Math.max(320,Math.min(560,Dimensions.get('window').height-420))}} itemHeight={110} gap={10} onSpeak={t=>{if(voice)say(t);}} items={notes} keyExtractor={n=>n.key} renderItem={n=>noteRow(n)} />:<Text style={{color:fg}}>{notifAccess?'No hay notificaciones recientes.':'Activa el acceso en Android para consultar tus notificaciones.'}</Text>}</View>
     {notes.length?<TouchableOpacity onPress={()=>twoTap('clear-notes','Borrar historial de notificaciones',()=>Alert.alert('Borrar historial','¿Deseas borrar las notificaciones guardadas?', [{text:'CANCELAR',style:'cancel'},{text:'BORRAR',style:'destructive',onPress:clearNotes}]))}><Text style={{color:'#C0392B',textAlign:'center',fontWeight:'900',marginVertical:12}}>BORRAR HISTORIAL</Text></TouchableOpacity>:null}
     <Text style={[styles.section,{color:fg}]}>BANDEJA UNIFICADA · SMS Y WHATSAPP</Text><Text style={{color:muted,marginBottom:8}}>Mensajes recientes ordenados por fecha. FerOs no envía respuestas automáticamente: toca un mensaje para abrir su aplicación.</Text>{!smsPermission?<TouchableOpacity style={[styles.refresh,{backgroundColor:'#315D86'}]} onPress={()=>twoTap('sms-permission','Activar recepción de SMS',async()=>{try{const result=await PermissionsAndroid.requestMultiple([PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,PermissionsAndroid.PERMISSIONS.READ_SMS]);const granted=result[PermissionsAndroid.PERMISSIONS.RECEIVE_SMS]===PermissionsAndroid.RESULTS.GRANTED;setSmsPermission(granted);if(granted)setSmsMessages(await Launcher?.getStoredSmsMessages?.()||[]);}catch{Alert.alert('SMS','No se pudo solicitar el permiso.');}})}><Text style={styles.white}>ACTIVAR RECEPCIÓN DE SMS</Text></TouchableOpacity>:null}<UnifiedInbox messages={unifiedMessages} foreground={fg} muted={muted} fontSize={font} onRead={say} onOpen={message=>twoTap('unified:'+message.id,'Abrir '+message.source+' de '+message.sender,()=>{if(message.source==='WHATSAPP')void openWhatsApp();else Linking.openURL('sms:'+message.sender).catch(()=>Alert.alert('SMS','No se pudo abrir Mensajes.'));})}/>
     <TouchableOpacity style={[styles.refresh,{backgroundColor:'#16834A'}]} onPress={()=>twoTap('open-whatsapp','Abrir WhatsApp',()=>{void openWhatsApp();})}><Text style={styles.white}>ABRIR WHATSAPP</Text></TouchableOpacity>
@@ -599,7 +784,7 @@ export default function App(){
     <View style={[styles.card,{backgroundColor:card}]}>
      <Text style={[styles.channelTitle,{color:fg,fontSize:font-2}]}>Aplicaciones y orden de Inicio</Text>
      <Text style={{color:muted,marginVertical:8}}>Activa los accesos y usa las flechas para cambiar su posición en la pantalla principal.</Text>
-     {homeOrder.map(name=><View key={name} style={styles.row}><Text style={{color:fg,fontSize:font-4,flex:1}}>{appAliases['builtin:'+name]||name}</Text><TouchableOpacity style={styles.edit} onPress={()=>twoTap('alias:'+name,'Cambiar nombre de '+name,()=>{setAliasPackage('builtin:'+name);setAliasDraft(appAliases['builtin:'+name]||name);})}><Text style={styles.white}>NOMBRE</Text></TouchableOpacity><TouchableOpacity onPress={()=>twoTap('home-up:'+name,'Mover '+name+' hacia arriba',()=>moveHomeApp(name,-1))}><Text style={styles.adjust}>↑</Text></TouchableOpacity><TouchableOpacity onPress={()=>twoTap('home-down:'+name,'Mover '+name+' hacia abajo',()=>moveHomeApp(name,1))}><Text style={styles.adjust}>↓</Text></TouchableOpacity><Switch value={visibleApps.includes(name)} onValueChange={enabled=>{if(selectedItem!=='home-visible:'+name){setSelectedItem('home-visible:'+name);if(voice)say((enabled?'Mostrar ':'Ocultar ')+name+' en Inicio');return;}setSelectedItem(null);setVisibleApps(old=>enabled?[...old,name]:old.filter(x=>x!==name));}}/></View>)}
+     {homeOrder.map(name=><View key={name} style={styles.row}><Text style={{color:fg,fontSize:font-4,flex:1}}>{appAliases['builtin:'+name]||name}</Text><TouchableOpacity style={styles.edit} onPress={()=>twoTap('alias:'+name,'Cambiar nombre de '+name,()=>{setAliasPackage('builtin:'+name);setAliasDraft(appAliases['builtin:'+name]||name);})}><Text style={styles.white}>NOMBRE</Text></TouchableOpacity><TouchableOpacity onPress={()=>twoTap('home-up:'+name,'Mover '+name+' hacia arriba',()=>moveHomeApp(name,-1))}><Text style={styles.adjust}>↑</Text></TouchableOpacity><TouchableOpacity onPress={()=>twoTap('home-down:'+name,'Mover '+name+' hacia abajo',()=>moveHomeApp(name,1))}><Text style={styles.adjust}>↓</Text></TouchableOpacity><Switch value={visibleApps.includes(name)} onValueChange={enabled=>{if(voice)say((enabled?'Mostrar ':'Ocultar ')+name+' en Inicio');setVisibleApps(old=>enabled?[...old,name]:old.filter(x=>x!==name));}}/></View>)}
      <TouchableOpacity style={[styles.refresh,{backgroundColor:'#245C91'}]} onPress={()=>twoTap('add-home-app','Agregar aplicación a Inicio',()=>{Launcher?.getInstalledApps().then(setApps).catch(()=>{});setHomePicker(true);})}><Text style={styles.white}>＋ AGREGAR APLICACIÓN A INICIO</Text></TouchableOpacity>
      {extraHomeApps.map((pkg,index)=><View key={pkg} style={styles.row}><Text style={{color:fg,flex:1}}>{apps.find(x=>x.packageName===pkg)?.label||pkg}</Text><TouchableOpacity onPress={()=>twoTap('extra-up:'+pkg,'Mover '+(apps.find(x=>x.packageName===pkg)?.label||pkg)+' hacia arriba',()=>setExtraHomeApps(old=>{const next=[...old];if(index>0)[next[index-1],next[index]]=[next[index],next[index-1]];return next;}))}><Text style={styles.adjust}>↑</Text></TouchableOpacity><TouchableOpacity onPress={()=>twoTap('extra-down:'+pkg,'Mover '+(apps.find(x=>x.packageName===pkg)?.label||pkg)+' hacia abajo',()=>setExtraHomeApps(old=>{const next=[...old];if(index<next.length-1)[next[index+1],next[index]]=[next[index],next[index+1]];return next;}))}><Text style={styles.adjust}>↓</Text></TouchableOpacity><TouchableOpacity onPress={()=>twoTap('extra-remove:'+pkg,'Quitar '+(apps.find(x=>x.packageName===pkg)?.label||pkg)+' de Inicio',()=>setExtraHomeApps(old=>old.filter(x=>x!==pkg)))}><Text style={{color:'#C0392B',fontWeight:'900'}}>QUITAR</Text></TouchableOpacity></View>)}
     </View>
@@ -621,28 +806,27 @@ export default function App(){
      <TouchableOpacity style={[styles.refresh,{backgroundColor:'#C0392B',marginBottom:0}]} onPress={()=>twoTap('reset-settings','Restablecer ajustes',resetSettings)}><Text style={styles.white}>RESTABLECER AJUSTES</Text></TouchableOpacity>
     </View>
     <View style={[styles.card,{backgroundColor:card}]}>
-     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Protector de volumen del timbre</Text><Switch value={ringtoneProtection} onValueChange={async enabled=>{if(selectedItem!=='ringtone-setting'){setSelectedItem('ringtone-setting');if(voice)say(enabled?'Activar protector de volumen del timbre':'Desactivar protector de volumen del timbre');return;}setSelectedItem(null);setRingtoneProtection(enabled);try{await Launcher?.setRingtoneProtection?.(enabled);if(voice)say(enabled?'Protector de timbre activado':'Protector de timbre desactivado');}catch{setRingtoneProtection(!enabled);Alert.alert('Protector de timbre','No se pudo guardar el ajuste.');}}}/></View>
+     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Protector de volumen del timbre</Text><Switch value={ringtoneProtection} onValueChange={async enabled=>{if(voice)say(enabled?'Activar protector de volumen del timbre':'Desactivar protector de volumen del timbre');setRingtoneProtection(enabled);try{await Launcher?.setRingtoneProtection?.(enabled);if(voice)say(enabled?'Protector de timbre activado':'Protector de timbre desactivado');}catch{setRingtoneProtection(!enabled);Alert.alert('Protector de timbre','No se pudo guardar el ajuste.');}}}/></View>
      <Text style={{color:muted,fontSize:14}}>Al entrar una llamada de un contacto de emergencia guardado con parentesco, sube temporalmente el timbre al máximo y restaura el nivel anterior al terminar. Requiere que FerOs sea la app de llamadas predeterminada.</Text>
-     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Activar altavoz automáticamente al contestar</Text><Switch value={autoSpeaker} onValueChange={async enabled=>{if(selectedItem!=='speaker-setting'){setSelectedItem('speaker-setting');if(voice)say(enabled?'Activar altavoz automático al contestar':'Desactivar altavoz automático al contestar');return;}setSelectedItem(null);setAutoSpeaker(enabled);try{await Launcher?.setAutoSpeakerEnabled?.(enabled);if(voice)say(enabled?'Altavoz automático activado':'Altavoz automático desactivado');}catch{setAutoSpeaker(!enabled);}}}/></View>
-     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Leer nombres en voz alta</Text><Switch value={voice} onValueChange={enabled=>{if(selectedItem!=='voice-setting'){setSelectedItem('voice-setting');say(enabled?'Activar lectura en voz alta':'Desactivar lectura en voz alta');return;}setSelectedItem(null);setVoice(enabled);}}/></View>
-     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Activación con un toque (desactivado = dos toques)</Text><Switch value={singleTap} onValueChange={enabled=>{if(selectedItem!=='singletap-setting'){setSelectedItem('singletap-setting');say(enabled?'Activar activación con un toque':'Activar activación con dos toques');return;}setSelectedItem(null);setSingleTap(enabled);say(enabled?'Modo de un toque':'Modo de dos toques');}}/></View>
+     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Activar altavoz automáticamente al contestar</Text><Switch value={autoSpeaker} onValueChange={async enabled=>{if(voice)say(enabled?'Activar altavoz automático al contestar':'Desactivar altavoz automático al contestar');setAutoSpeaker(enabled);try{await Launcher?.setAutoSpeakerEnabled?.(enabled);if(voice)say(enabled?'Altavoz automático activado':'Altavoz automático desactivado');}catch{setAutoSpeaker(!enabled);}}}/></View>
+     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Leer nombres en voz alta</Text><Switch value={voice} onValueChange={enabled=>{say(enabled?'Activar lectura en voz alta':'Desactivar lectura en voz alta');setVoice(enabled);}}/></View>
+     <Text style={{color:muted,marginVertical:8}}>Al tocar un botón, FerOs primero dice su nombre en voz alta y luego lo abre. Solo lo que borra o quita algo pide tocar otra vez para confirmar.</Text>
      <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Volumen multimedia {volumeLow?'bajo':'correcto'}</Text><TouchableOpacity style={styles.edit} onPress={()=>twoTap('volume-max','Subir volumen al máximo',async()=>{try{await Launcher?.setMusicVolumeMax?.();setVolumeLow(false);}catch{Alert.alert('Volumen','No se pudo cambiar el volumen.');}})}><Text style={styles.white}>SUBIR AL MÁXIMO</Text></TouchableOpacity></View>
-     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Brillo alto</Text><Switch value={highBrightness} onValueChange={async (enabled:boolean)=>{if(selectedItem!=='brightness-setting'){setSelectedItem('brightness-setting');if(voice)say(enabled?'Activar brillo alto':'Desactivar brillo alto');return;}setSelectedItem(null);setHighBrightness(enabled);try{await Launcher?.setHighBrightness?.(enabled);if(voice)say(enabled?'Brillo alto activado':'Brillo alto desactivado');}catch{setHighBrightness(!enabled);Alert.alert('Brillo alto','No se pudo cambiar el brillo de la pantalla.');}}}/></View>
+     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Brillo alto</Text><Switch value={highBrightness} onValueChange={async (enabled:boolean)=>{if(voice)say(enabled?'Activar brillo alto':'Desactivar brillo alto');setHighBrightness(enabled);try{await Launcher?.setHighBrightness?.(enabled);if(voice)say(enabled?'Brillo alto activado':'Brillo alto desactivado');}catch{setHighBrightness(!enabled);Alert.alert('Brillo alto','No se pudo cambiar el brillo de la pantalla.');}}}/></View>
      <Text style={{color:muted,fontSize:14}}>Sube el brillo de la pantalla al máximo mientras usas FerOs, para leer mejor. Al apagarlo vuelve el brillo normal del teléfono.</Text>
-     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Alto contraste</Text><Switch value={contrast} onValueChange={enabled=>{if(selectedItem!=='contrast-setting'){setSelectedItem('contrast-setting');if(voice)say(enabled?'Activar alto contraste':'Desactivar alto contraste');return;}setSelectedItem(null);setContrast(enabled);}}/></View>
+     <View style={styles.row}><Text style={[styles.channelTitle,{color:fg,flex:1,fontSize:font-2}]}>Alto contraste</Text><Switch value={contrast} onValueChange={enabled=>{if(voice)say(enabled?'Activar alto contraste':'Desactivar alto contraste');setContrast(enabled);}}/></View>
     </View>
    </ScrollView>
    <ScrollView nestedScrollEnabled style={{width}} contentContainerStyle={{padding:16}}>
     {menuHeader(5)}
     <Text style={{color:muted,marginBottom:12}}>Aquí se conservan las conversaciones detectadas en las notificaciones, incluso después de leerlas o descartarlas del panel de Android.</Text>
     <TouchableOpacity style={[styles.refresh,{backgroundColor:'#16834A'}]} onPress={()=>twoTap('open-whatsapp','Abrir WhatsApp',()=>{void openWhatsApp();})}><Text style={styles.white}>ABRIR WHATSAPP</Text></TouchableOpacity>
-    {whatsappNotes.length?whatsappNotes.map(noteRow):<View style={[styles.card,{backgroundColor:card}]}><Text style={{color:fg}}>Todavía no hay conversaciones registradas. Activa el acceso a notificaciones en la pestaña NOTIFICACIONES y WhatsApp irá guardando los avisos de tus chats.</Text></View>}
+    {whatsappNotes.length?<PagedScreen style={{height:Math.max(320,Math.min(560,Dimensions.get('window').height-420))}} itemHeight={110} gap={10} onSpeak={t=>{if(voice)say(t);}} items={whatsappNotes} keyExtractor={n=>n.key} renderItem={n=>noteRow(n)} />:<View style={[styles.card,{backgroundColor:card}]}><Text style={{color:fg}}>Todavía no hay conversaciones registradas. Activa el acceso a notificaciones en la pestaña NOTIFICACIONES y WhatsApp irá guardando los avisos de tus chats.</Text></View>}
    </ScrollView>
   </ScrollView>
   <View style={[styles.nav,{height:54+insets.bottom,paddingBottom:insets.bottom}]}>{['INICIO','CONTACTOS','NOTIFICACIONES','VIDEOS','AJUSTES','WHATSAPP'].map((n,i)=><TouchableOpacity key={n} onPress={()=>twoTap('tab:'+i,'Pestaña '+n,()=>go(i))}><Text style={[styles.navText,{color:fg,fontSize:14}]}>{n}</Text></TouchableOpacity>)}</View>
+  <Modal visible={talkVisible} animationType="slide" onRequestClose={()=>setTalkVisible(false)}><TalkToFerOs onClose={()=>setTalkVisible(false)} onSpeak={t=>{if(voice)say(t);}} onCommand={handleVoiceCommand} fontSize={font} contrast={contrast}/></Modal>
   <Modal visible={detailContact!==null} transparent animationType="slide" onRequestClose={()=>setDetailContact(null)}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card}]}><Text style={[styles.title,{color:fg,fontSize:25}]}>FICHA DEL CONTACTO</Text>{detailContact?.photoUri?<Image source={{uri:detailContact.photoUri}} style={{width:116,height:116,borderRadius:58,alignSelf:'center',marginVertical:12}}/>:<View style={[styles.contactAvatar,{width:116,height:116,borderRadius:58,alignSelf:'center',marginVertical:12}]}><Text style={{fontSize:48,color:'#FFF',fontWeight:'900'}}>{detailContact?.name?.[0]||'?'}</Text></View>}<Text style={{color:fg,fontSize:25,fontWeight:'900',textAlign:'center'}}>{detailContact?.name}</Text><Text style={{color:muted,fontSize:18,textAlign:'center',marginTop:6}}>{detailContact?.phoneNumbers?.[0]||'Sin teléfono'}</Text><Text style={{color:fg,fontWeight:'900',marginTop:16}}>RELACIÓN / PARENTESCO</Text><TextInput value={relationshipDraft} onChangeText={setRelationshipDraft} placeholder="Ej. Hija, hijo, vecina, médico" style={styles.input}/><View style={styles.row}><TouchableOpacity style={[styles.action,{backgroundColor:'#16834A'}]} onPress={()=>twoTap('detail-save','Guardar parentesco',()=>{if(detailContact){setContactRelationships(old=>({...old,[detailContact.id]:relationshipDraft.trim()}));void Launcher?.saveContactRelationship?.(detailContact.phoneNumbers[0]||'',relationshipDraft.trim());}setDetailContact(null);})}><Text style={styles.white}>GUARDAR</Text></TouchableOpacity><TouchableOpacity style={[styles.action,{backgroundColor:'#687582'}]} onPress={()=>{if(voice)say('Cerrar');setDetailContact(null);}}><Text style={styles.white}>CERRAR</Text></TouchableOpacity></View><View style={styles.row}><TouchableOpacity style={styles.action} onPress={()=>twoTap('detail-call','Llamar a '+(detailContact?.name||'contacto'),()=>{const n=detailContact?.phoneNumbers[0];if(n)void callContact(n);})}><Text style={styles.white}>☎ LLAMAR</Text></TouchableOpacity><TouchableOpacity style={styles.action} onPress={()=>twoTap('detail-sms','Mensaje SMS a '+(detailContact?.name||'contacto'),()=>{const n=detailContact?.phoneNumbers[0];if(n)Linking.openURL('sms:'+n).catch(()=>Alert.alert('Mensajes','No se pudo abrir la aplicación de mensajes.'));})}><Text style={styles.white}>✉ SMS</Text></TouchableOpacity></View><TouchableOpacity style={[styles.refresh,{backgroundColor:'#16834A'}]} onPress={()=>twoTap('detail-wa','WhatsApp de '+(detailContact?.name||'contacto'),()=>{const n=detailContact?.phoneNumbers[0];if(n){const digits=n.replace(/\D/g,'');Linking.openURL('https://wa.me/'+(digits.length===10?'52':'')+digits).catch(()=>Alert.alert('WhatsApp','No se pudo abrir el chat.'));}})}><Text style={styles.white}>WHATSAPP · CHAT / LLAMADA DE VIDEO</Text></TouchableOpacity><Text style={{color:muted,fontSize:13}}>La llamada de video se inicia desde el botón de cámara dentro de WhatsApp.</Text></View></View></Modal>
-  <Modal visible={contactChooser} transparent animationType="slide" onRequestClose={()=>{setContactChooser(false);setContactSlotIndex(null);setSelectedItem(null);}}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card,maxHeight:'88%'}]}><Text style={[styles.title,{color:fg,fontSize:24}]}>ELIGE DE TU AGENDA</Text><Text style={{color:muted,fontSize:17}}>Selecciona a la persona para este espacio.</Text><ScrollView>{contacts.map(c=><TouchableOpacity key={c.id} style={styles.appRow} onPress={()=>twoTap('choose-contact:'+c.id,c.name,()=>selectEmergencyContact(c))}>{c.photoUri?<Image source={{uri:c.photoUri}} style={styles.contactPhoto}/>:<View style={styles.contactAvatar}><Text style={styles.contactInitial}>{c.name[0]||'?'}</Text></View>}<Text style={{color:fg,fontSize:20,fontWeight:'900',flex:1}}>{c.name}</Text></TouchableOpacity>)}</ScrollView><TouchableOpacity style={styles.action} onPress={()=>twoTap('close-contact-chooser','Cerrar agenda de contactos',()=>{setContactChooser(false);setContactSlotIndex(null);})}><Text style={styles.white}>CERRAR</Text></TouchableOpacity></View></View></Modal>
-  <Modal visible={actionChooser} transparent animationType="fade" onRequestClose={()=>{setActionChooser(false);setPendingContact(null);setContactSlotIndex(null);setSelectedItem(null);}}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card}]}><Text style={[styles.title,{color:fg,fontSize:24}]}>¿QUÉ HARÁ ESTE BOTÓN?</Text><Text style={{color:muted,fontSize:18,marginBottom:10}}>{pendingContact?.name||'Contacto seleccionado'}</Text>{([{id:'call',label:'☎ LLAMAR CON TELÉFONO'},{id:'wa-call',label:'🟢 LLAMADA POR WHATSAPP'},{id:'sms',label:'✉ MENSAJE SMS'},{id:'wa-message',label:'💬 MENSAJE POR WHATSAPP'}] as const).map(x=><TouchableOpacity key={x.id} style={[styles.refresh,{backgroundColor:'#245C91',padding:18}]} onPress={()=>twoTap('emergency-action:'+x.id,x.label,()=>saveEmergencyAction(x.id))}><Text style={styles.white}>{x.label}</Text></TouchableOpacity>)}</View></View></Modal>
   <Modal visible={homePicker} transparent animationType="slide" onRequestClose={()=>setHomePicker(false)}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card,maxHeight:'88%'}]}><Text style={[styles.title,{color:fg,fontSize:22}]}>AGREGAR A INICIO</Text><TextInput value={appSearch} onChangeText={setAppSearch} placeholder="Buscar por nombre" style={styles.input}/><ScrollView style={{marginTop:8}}><Text style={{color:fg,fontSize:18,fontWeight:'900',marginVertical:10}}>FUNCIONES DE FEROS</Text>{APPS.filter(a=>!visibleApps.includes(a[0])&&(!appSearch.trim()||(appAliases['builtin:'+a[0]]||a[0]).toLocaleLowerCase('es-MX').includes(appSearch.trim().toLocaleLowerCase('es-MX')))).map(a=>{const label=appAliases['builtin:'+a[0]]||a[0];return <TouchableOpacity key={'builtin:'+a[0]} style={styles.appRow} onPress={()=>twoTap('home-picker-builtin:'+a[0],'Agregar '+label+' a Inicio',()=>{setVisibleApps(old=>old.includes(a[0])?old:[...old,a[0]]);setHomePicker(false);setAppSearch('');if(voice)say(label+' se agregó a Inicio.');})}><FerIcon name={iconOverrides['builtin:'+a[0]]||iconFor(a[0])} size={44}/><Text style={{color:fg,fontSize:18,fontWeight:'800',flex:1}}>{label}</Text><Text style={{color:'#16834A',fontWeight:'900'}}>AGREGAR</Text></TouchableOpacity>;})}{APPS.every(a=>visibleApps.includes(a[0]))?<Text style={{color:muted,marginBottom:8}}>Todas las funciones de FerOs ya están en Inicio.</Text>:null}<Text style={{color:fg,fontSize:18,fontWeight:'900',marginVertical:10}}>APLICACIONES INSTALADAS</Text>{apps.filter(a=>!extraHomeApps.includes(a.packageName)&&(!appSearch.trim()||a.label.toLocaleLowerCase('es-MX').includes(appSearch.trim().toLocaleLowerCase('es-MX')))).map(a=><TouchableOpacity key={a.packageName} style={styles.appRow} onPress={()=>twoTap('home-picker:'+a.packageName,'Agregar '+a.label+' a Inicio',()=>{setExtraHomeApps(old=>old.includes(a.packageName)?old:[...old,a.packageName]);setHomePicker(false);setAppSearch('');if(voice)say(a.label+' se agregó a Inicio.');})}>{a.icon?<Image source={{uri:'data:image/png;base64,'+a.icon}} style={styles.appIconSmall}/>:<View style={styles.appIconSmall}/>}<Text style={{color:fg,fontSize:18,fontWeight:'800',flex:1}}>{a.label}</Text><Text style={{color:'#16834A',fontWeight:'900'}}>AGREGAR</Text></TouchableOpacity>)}</ScrollView><TouchableOpacity style={styles.action} onPress={()=>twoTap('close-home-picker','Cerrar selector de aplicaciones',()=>setHomePicker(false))}><Text style={styles.white}>CERRAR</Text></TouchableOpacity></View></View></Modal>
   <Modal visible={edit!==null} transparent animationType="fade" onRequestClose={()=>setEdit(null)}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card}]}><Text style={[styles.title,{color:fg,fontSize:25}]}>ELEGIR CANAL</Text><Text style={{color:muted,marginVertical:10}}>Paso 1: abre YouTube. Paso 2: entra al perfil del canal. Paso 3: toca Compartir y Copiar enlace. Paso 4: vuelve aquí y pega el enlace o @usuario. FerOs conservará esta ventana para que no pierdas la configuración.</Text><TouchableOpacity style={[styles.refresh,{backgroundColor:'#D52B2B'}]} onPress={()=>twoTap('youtube-open-search','Abrir YouTube para elegir canal',()=>{const q=channelSearch.trim()||'canales';Linking.openURL('https://www.youtube.com/results?search_query='+encodeURIComponent(q)).catch(()=>{});})}><Text style={styles.white}>ABRIR YOUTUBE PARA ELEGIR</Text></TouchableOpacity><TextInput value={draft} onChangeText={setDraft} placeholder="Pega el enlace del canal o @usuario" autoCapitalize="none" autoCorrect={false} keyboardType="url" style={styles.input}/><View style={styles.row}><TouchableOpacity style={[styles.action,{backgroundColor:'#687582'}]} onPress={()=>twoTap('close-channel-editor','Cerrar editor de canal',()=>setEdit(null))}><Text style={styles.white}>CANCELAR</Text></TouchableOpacity><TouchableOpacity style={styles.action} onPress={()=>twoTap('save-channel','Guardar canal de YouTube',saveChannel)}><Text style={styles.white}>GUARDAR</Text></TouchableOpacity></View>{edit!==null&&channels[edit]?<TouchableOpacity onPress={()=>twoTap('delete-channel:'+edit,'Eliminar canal '+(edit+1),()=>Alert.alert('Eliminar canal','¿Deseas quitar este canal?', [{text:'CANCELAR',style:'cancel'},{text:'ELIMINAR',style:'destructive',onPress:()=>{setChannels(old=>old.map((v,i)=>i===edit?'':v));setFeeds(old=>{const n={...old};delete n[edit];return n;});setFeedErrors(old=>{const n={...old};delete n[edit];return n;});setEdit(null);}}]))}><Text style={{color:'#C0392B',textAlign:'center',fontWeight:'900',marginTop:16}}>ELIMINAR CANAL</Text></TouchableOpacity>:null}</View></View></Modal>
   <Modal visible={importVisible} transparent animationType="slide" onRequestClose={()=>setImportVisible(false)}><View style={styles.backdrop}><View style={[styles.modal,{backgroundColor:card,maxHeight:'88%'}]}><Text style={[styles.title,{color:fg,fontSize:22}]}>IMPORTAR RESPALDO</Text><Text style={{color:muted}}>Pega aquí el contenido del archivo JSON exportado desde FerOs.</Text><TextInput value={importJson} onChangeText={setImportJson} multiline style={[styles.input,{height:220,textAlignVertical:'top'}]} placeholder='{"version":1,...}'/><View style={styles.row}><TouchableOpacity style={[styles.action,{backgroundColor:'#687582'}]} onPress={()=>{if(voice)say('Cancelar');setImportVisible(false);}}><Text style={styles.white}>CANCELAR</Text></TouchableOpacity><TouchableOpacity style={styles.action} onPress={()=>twoTap('import-backup','Importar respaldo',importBackup)}><Text style={styles.white}>IMPORTAR</Text></TouchableOpacity></View></View></View></Modal>
@@ -651,7 +835,7 @@ export default function App(){
   <Modal visible={phoneVisible} animationType="slide" onRequestClose={()=>setPhoneVisible(false)}>
    <View style={{flex:1,backgroundColor:'#EEF5FA',paddingTop:insets.top+8}}>
     <View style={{flexDirection:'row',alignItems:'center',padding:12,backgroundColor:'#DCEEFF'}}><TouchableOpacity onPress={()=>{if(voice)say('Volver a Inicio');setPhoneVisible(false);}} style={{padding:12,backgroundColor:'#315D86',borderRadius:12}}><Text style={{color:'#FFF',fontSize:18,fontWeight:'900'}}>← VOLVER</Text></TouchableOpacity><Text style={{fontSize:22,fontWeight:'900',color:'#17354B',marginLeft:14}}>TELÉFONO</Text></View>
-    <PhoneDialer contacts={contacts} contactsLoading={contactsLoading} initialNumber={dialerInitialNumber} callLog={callLog} callLogLoading={callLogLoading} callLogPermission={callLogPermission} onLoadCallLog={loadCallLog} onCall={phone=>{setPhoneVisible(false);void callContact(phone);}} onOpenSystemDialer={openSystemDialer} onClose={()=>setPhoneVisible(false)} fontSize={font} onSelectTap={twoTap} selectedItem={selectedItem} onSpeak={s=>{if(voice)say(s);}}/>
+    <PhoneDialer contacts={contacts} contactsLoading={contactsLoading} initialNumber={dialerInitialNumber} callLog={callLog} callLogLoading={callLogLoading} callLogPermission={callLogPermission} onLoadCallLog={loadCallLog} onCall={phone=>{setPhoneVisible(false);void callContact(phone);}} onOpenSystemDialer={openSystemDialer} onClose={()=>setPhoneVisible(false)} onSaveContact={number=>{void addNewContact(number);}} fontSize={font} onSelectTap={twoTap} selectedItem={selectedItem} onSpeak={s=>{if(voice)say(s);}}/>
    </View>
   </Modal>
   <Modal visible={activeFeature!==null} animationType="slide" onRequestClose={()=>setActiveFeature(null)}>
@@ -665,15 +849,17 @@ export default function App(){
     {activeFeature==='help'?<ScrollView contentContainerStyle={{padding:16}}>
      <Text style={styles.helpTitle}>Cómo usar FerOs</Text>
      {[
-      ['LLAMAR','Abre el teléfono de FerOs: teclado grande, llamadas recientes y tus contactos. Toca un número para devolver la llamada.'],
-      ['CONTACTOS','Toda tu agenda con buscador. En la pestaña EMERGENCIA están tus personas de emergencia: desliza a la izquierda desde Inicio para llegar directo.'],
+      ['LLAMAR','Abre el teléfono de FerOs: números grandes para marcar, botón verde LLAMAR y GUARDAR CONTACTO. Arriba también están tus llamadas recientes y tus contactos.'],
+      ['CONTACTOS','Toda tu agenda con buscador. En la pestaña EMERGENCIA están tus 20 personas de emergencia: desliza a la izquierda desde Inicio para llegar directo.'],
+      ['EMERGENCIA','Toca la foto de una persona y FerOs dice su nombre y hace lo que elegiste: llamar directo, llamar por WhatsApp, abrir su chat de WhatsApp o abrir Mensajes. Con «Editar» agregas hasta 20 personas, cambias qué hace cada foto o quitas a alguien sin borrarlo de tu agenda.'],
       ['ALARMAS','Crea alarmas en dos pasos: primero la hora y después para qué es. También está el botón ALARMAS junto a la hora en Inicio.'],
       ['LINTERNA','El botón junto a la hora enciende y apaga la linterna del teléfono. Cuando está encendida, el botón se ve amarillo.'],
       ['NOTIFICACIONES','La tira debajo de la fecha muestra tus avisos recientes y explica cada uno en palabras claras. Tócala para verlos.'],
       ['Deslizar','Desliza a la izquierda en Inicio para ir a Contactos de emergencia y a la derecha para volver. Baja en Inicio para ver más aplicaciones.'],
       ['APLICACIONES','El botón grande APLICACIONES en Inicio muestra todas las aplicaciones del teléfono y las funciones de FerOs, con buscador.'],
       ['EDITAR INICIO','Toca EDITAR INICIO para quitar botones de la pantalla principal con «✕ QUITAR» o poner nuevos con «＋ AGREGAR APLICACIÓN». Al terminar toca LISTO. Nada se borra del teléfono.'],
-      ['Dos toques','Si el modo de dos toques está activo, el primer toque dice el nombre del botón y el segundo lo abre. En Ajustes puedes cambiarlo a un solo toque.'],
+      ['COMPRAS','Escribe el producto y FerOs te sugiere nombres mexicanos para tocarlos. El precio se pone deslizando las barras de pesos y centavos, sin teclear.'],
+      ['Un toque','Al tocar un botón, FerOs primero dice su nombre en voz alta y luego lo abre. Solo lo que borra o quita algo pide tocar otra vez para confirmar.'],
      ].map(([t,d])=><View key={t} style={styles.helpCard}><Text style={styles.helpCardTitle}>{t}</Text><Text style={styles.helpCardText}>{d}</Text></View>)}
      <TouchableOpacity style={[styles.refresh,{backgroundColor:'#315D86'}]} onPress={()=>twoTap('help-settings','Ir a Ajustes',()=>{setActiveFeature(null);go(4);})}>
       <Text style={styles.white}>IR A AJUSTES</Text>

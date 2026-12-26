@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import FerIcon from '../components/FerIcon';
+import PagedScreen from '../components/PagedScreen';
 
 export type AlarmItem = {
   id: string;
@@ -200,6 +201,10 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak, onSelectTap
     }
   };
 
+  // Tarjeta de alarma (~147 de alto real); crece un poco con la letra
+  // elegida para mostrar menos por página y que se lea mejor.
+  const itemHeight = Math.round(148 + Math.max(0, fontSize - 24) * 0.5);
+
   const bumpHour = (delta: number) => {const h = (hour + delta + 24) % 24; setHour(h); onSpeak?.(formatAlarmTime(h, minute));};
   const bumpMinute = (delta: number) => {const m = (minute + delta + 60) % 60; setMinute(m); onSpeak?.(formatAlarmTime(hour, m));};
 
@@ -294,7 +299,7 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak, onSelectTap
   }
 
   return (
-    <ScrollView contentContainerStyle={s.wrap}>
+    <View style={s.wrapPage}>
       <View style={s.nextCard}>
         <FerIcon name="alarm" size={56} />
         {next ? (
@@ -327,8 +332,18 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak, onSelectTap
         <Text style={s.empty}>Todavía no tienes alarmas. Toca «＋ Nueva alarma» y elige la hora y para qué es.</Text>
       ) : null}
 
-      {items.map(alarm => (
-        <View key={alarm.id} style={[s.card, !alarm.enabled && {opacity: 0.55}]}>
+      <View style={{flex: 1}}>
+        <PagedScreen style={{flex:1}}
+          items={items}
+          itemHeight={itemHeight}
+          columns={1}
+          gap={10}
+          resetKey="alarmas"
+          onSpeak={onSpeak}
+          keyExtractor={alarm => alarm.id}
+          empty={false}
+          renderItem={alarm => (
+        <View style={[s.card, {flex: 1, marginVertical: 0}, !alarm.enabled && {opacity: 0.55}]}>
           <View style={{flex: 1}}>
             <Text style={s.cardTime}>{formatAlarmTime(alarm.hour, alarm.minute)}</Text>
             <Text style={s.cardName}>{alarm.name}</Text>
@@ -347,16 +362,19 @@ export default function Alarms({schedule, cancel, fontSize, onSpeak, onSelectTap
             <Text style={[s.toggleText, alarm.enabled && {color: '#FFFFFF'}]}>{alarm.enabled ? 'SÍ' : 'NO'}</Text>
           </TouchableOpacity>
         </View>
-      ))}
+          )}
+        />
+      </View>
       <Text style={s.note}>
         Cuando suene una alarma verás la pantalla completa con botones grandes para posponerla 10 minutos o apagarla.
       </Text>
-    </ScrollView>
+    </View>
   );
 }
 
 const s = StyleSheet.create({
   wrap: {padding: 16},
+  wrapPage: {flex: 1, padding: 16, paddingBottom: 8},
   heading: {fontSize: 24, fontWeight: '900', color: '#17354B', marginBottom: 12},
   nextCard: {
     backgroundColor: '#FFFFFF', borderRadius: 24, padding: 20, alignItems: 'center',

@@ -89,10 +89,23 @@ class ContactsModule(private val context: ReactApplicationContext) :
   /** Abre el formulario del sistema para agregar un contacto nuevo.
    *  Resuelve false si no hay una app de agenda que lo atienda. */
   @ReactMethod
-  fun addContact(promise: Promise) {
+  fun addContact(promise: Promise) { openInsertContact(null, promise) }
+
+  /** Igual que addContact, pero con el número ya escrito en el formulario. */
+  @ReactMethod
+  fun addContactWithNumber(number: String, promise: Promise) { openInsertContact(number, promise) }
+
+  private fun openInsertContact(number: String?, promise: Promise) {
     try {
       val intent = Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (!number.isNullOrBlank()) {
+        intent.putExtra(ContactsContract.Intents.Insert.PHONE, number)
+        intent.putExtra(
+          ContactsContract.Intents.Insert.PHONE_TYPE,
+          ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+        )
+      }
       if (intent.resolveActivity(context.packageManager) == null) { promise.resolve(false); return }
       context.startActivity(intent)
       promise.resolve(true)
@@ -111,72 +124,59 @@ class ContactsModule(private val context: ReactApplicationContext) :
     } catch (e: Exception) { promise.resolve(false) }
   }
 
-  private class Entry(val id: String, val name: String, val photo: String?) {
+  private class Entry(val id: String, val name: String) {
     val phones = ArrayList<String>()
   }
 
-  /** Una sola consulta a la tabla de teléfonos (antes era una consulta por contacto). */
+  /**
+   * Agenda ligera: una sola consulta, SIN foto de cada contacto y en un hilo
+   * de fondo. Antes la lectura corría en el hilo de módulos y la lista
+   * completa (con foto por contacto) se dibujaba de golpe en JS, lo que
+   * trababa la app hasta forzar cierre en agendas grandes.
+   */
   @ReactMethod
   fun getContacts(promise: Promise) {
-    try {
-      val entries = LinkedHashMap<String, Entry>()
-      context.contentResolver.query(
-        Phone.CONTENT_URI,
-        arrayOf(
-          Phone.CONTACT_ID,
-          Phone.DISPLAY_NAME,
-          Phone.PHOTO_THUMBNAIL_URI,
-          Phone.NUMBER,
-          Phone.IS_PRIMARY
-        ),
-        null,
-        null,
-        Phone.DISPLAY_NAME + " COLLATE LOCALIZED ASC"
-      )?.use { cursor ->
-        val idIndex = cursor.getColumnIndexOrThrow(Phone.CONTACT_ID)
-        val nameIndex = cursor.getColumnIndexOrThrow(Phone.DISPLAY_NAME)
-        val photoIndex = cursor.getColumnIndexOrThrow(Phone.PHOTO_THUMBNAIL_URI)
-        val numberIndex = cursor.getColumnIndexOrThrow(Phone.NUMBER)
-        val primaryIndex = cursor.getColumnIndexOrThrow(Phone.IS_PRIMARY)
-
-        while (cursor.moveToNext()) {
-          val id = cursor.getString(idIndex) ?: continue
-          val entry = entries.getOrPut(id) {
-            Entry(
-              id,
-              cursor.getString(nameIndex) ?: "Sin nombre",
-              if (cursor.isNull(photoIndex)) null else cursor.getString(photoIndex)
-            )
-          }
-          val number = cursor.getString(numberIndex)?.trim()
-          if (!number.isNullOrEmpty() && !entry.phones.contains(number)) {
-            if (cursor.getInt(primaryIndex) != 0) {
-              entry.phones.add(0, number)
-            } else {
-              entry.phones.add(number)
+    Thread {
+      try {
+        val entries = LinkedHashMap<String, Entry>()
+        context.contentResolver.query(
+          Phone.CONTENT_URI,
+          arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME, Phone.NUMBER, Phone.IS_PRIMARY),
+          null,
+          null,
+          Phone.DISPLAY_NAME + " COLLATE LOCALIZED ASC"
+        )?.use { cursor ->
+          val idIndex = cursor.getColumnIndexOrThrow(Phone.CONTACT_ID)
+          val nameIndex = cursor.getColumnIndexOrThrow(Phone.DISPLAY_NAME)
+          val numberIndex = cursor.getColumnIndexOrThrow(Phone.NUMBER)
+          val primaryIndex = cursor.getColumnIndexOrThrow(Phone.IS_PRIMARY)
+          while (cursor.moveToNext()) {
+            val id = cursor.getString(idIndex) ?: continue
+            val entry = entries.getOrPut(id) {
+              Entry(id, cursor.getString(nameIndex) ?: "Sin nombre")
+            }
+            val number = cursor.getString(numberIndex)?.trim()
+            if (!number.isNullOrEmpty() && !entry.phones.contains(number)) {
+              if (cursor.getInt(primaryIndex) != 0) entry.phones.add(0, number)
+              else entry.phones.add(number)
             }
           }
         }
+        val result: WritableArray = Arguments.createArray()
+        for (entry in entries.values) {
+          if (entry.phones.isEmpty()) continue
+          val item: WritableMap = Arguments.createMap()
+          item.putString("id", entry.id)
+          item.putString("name", entry.name)
+          val phones: WritableArray = Arguments.createArray()
+          for (number in entry.phones) phones.pushString(number)
+          item.putArray("phoneNumbers", phones)
+          result.pushMap(item)
+        }
+        promise.resolve(result)
+      } catch (error: Exception) {
+        promise.reject("CONTACTS_READ_FAILED", "No se pudieron leer los contactos del teléfono.", error)
       }
-
-      val result: WritableArray = Arguments.createArray()
-      for (entry in entries.values) {
-        val item: WritableMap = Arguments.createMap()
-        item.putString("id", entry.id)
-        item.putString("name", entry.name)
-        if (entry.photo != null) item.putString("photoUri", entry.photo)
-        val phones: WritableArray = Arguments.createArray()
-        for (number in entry.phones) phones.pushString(number)
-        item.putArray("phoneNumbers", phones)
-        result.pushMap(item)
-      }
-      promise.resolve(result)
-    } catch (error: Exception) {
-      promise.reject(
-        "CONTACTS_READ_FAILED",
-        "No se pudieron leer los contactos del teléfono.",
-        error
-      )
-    }
+    }.start()
   }
 }
