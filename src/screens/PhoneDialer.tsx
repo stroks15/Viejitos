@@ -124,7 +124,7 @@ export default function PhoneDialer({contacts,contactsLoading,initialNumber,call
    {!callLogPermission?<View style={s.notice}><Text style={s.noticeText}>FerOs necesita permiso para mostrar el historial de llamadas.</Text><TouchableOpacity style={s.refreshBtn} onPress={()=>{onSpeak?.('Dar permiso de historial de llamadas');onLoadCallLog();}}><Text style={s.refreshText}>DAR PERMISO</Text></TouchableOpacity></View>
    :callLogLoading?<ActivityIndicator size="large" color="#1976D2"/>
    :filteredLog.length===0?<Text style={s.empty}>No hay llamadas {filter==='todas'?'registradas':filter}.</Text>
-   :<FlatList data={filteredLog} keyExtractor={(entry,i)=>entry.number+'-'+entry.date+'-'+i} initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} renderItem={({item:entry})=>{
+   :<FlatList data={filteredLog} keyExtractor={(entry,i)=>entry.number+'-'+entry.date+'-'+i} initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} renderItem={({item:entry,index:i})=>{
     const t=TYPE_LABEL[entry.type]||TYPE_LABEL.otro;
     return <View key={entry.number+'-'+entry.date+'-'+i} style={[s.logRow,selectedItem==='recent:'+entry.number+'-'+entry.date?{borderWidth:4,borderColor:'#E8A400'}:null]}>
      <TouchableOpacity style={{flex:1}} onPress={()=>selectTap('recent:'+entry.number+'-'+entry.date,'Llamar a '+(entry.name||entry.number),()=>onCall(entry.number))}>
