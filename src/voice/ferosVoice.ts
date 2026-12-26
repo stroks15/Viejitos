@@ -1,5 +1,5 @@
 /**
- * Motor puro de «Hablar con FerOs»: entiende comandos hablados en español
+ * Motor puro del «Asistente» de FerOs: entiende comandos hablados en español
  * de México y responde preguntas de ayuda paso a paso.
  *
  * Sin dependencias de React Native: se puede probar en Node tal cual.
@@ -18,6 +18,8 @@
  *  - addShopping   {product, price?}       price en pesos (25.5 = $25.50)
  *  - info          {topic:'hora'|'fecha'|'bateria'|'avisos'|'hoy'}
  *  - help          {topic}                 id de HELP_ANSWERS o 'general'
+ *  - emergency911                         mostrar botón mantenido 2 s (nunca llama por voz)
+ *  - finish                               «ya terminé»: cerrar el Asistente
  *  - confirmYes / confirmNo                respuesta a una confirmación
  *  - unknown       {text}                  no se entendió
  *
@@ -60,6 +62,8 @@ export type HelpAnswer = {
   answer: string;
   steps: string[];
   feature?: string;
+  /** Malestar: tras la recomendación se ofrece 911 con botón mantenido. */
+  health?: boolean;
 };
 
 /** Quita acentos, signos y mayúsculas para comparar sin fallar. */
@@ -219,8 +223,8 @@ export const HELP_ANSWERS: HelpAnswer[] = [
     keywords: ['como llamo', 'como le llamo', 'quiero llamar y no se', 'como marco', 'llamar a mi hija', 'llamar a alguien', 'hacer una llamada'],
     answer: 'Es muy fácil. Puedes decirme «llama a» y el nombre de la persona, o tocar el botón Llamar.',
     steps: [
-      'Toca «Hablar con FerOs» y di: llama a, y el nombre de la persona.',
-      'FerOs te pregunta si sí, y tocas el botón verde SÍ.',
+      'Toca «Asistente» y di: llama a, y el nombre de la persona.',
+      'El Asistente dice «Llamando a esa persona» y llama directo, sin pedir confirmación.',
       'Si prefieres tocar: abajo toca Llamar, marca el número y toca el botón verde LLAMAR.',
     ],
     feature: 'telefono',
@@ -346,7 +350,7 @@ export const HELP_ANSWERS: HelpAnswer[] = [
     steps: [
       'Si se abrió otra pantalla, toca Volver o el botón de atrás del teléfono.',
       'Si no sabes dónde estás, toca Inicio abajo y empieza de nuevo.',
-      'Antes de llamar o borrar, FerOs siempre te pregunta primero.',
+      'Para llamar no te pide confirmación. Antes de borrar o crear algo sí te pregunta primero.',
     ],
     feature: 'inicio',
   },
@@ -432,6 +436,236 @@ export const HELP_ANSWERS: HelpAnswer[] = [
       'También puedes preguntarme: ¿qué tengo hoy?',
     ],
     feature: 'hoy',
+  },
+
+  // --- Salud y malestar: recomendación inmediata segura + oferta de 911 ---
+  {
+    id: 'mareada',
+    question: 'Me siento mareada o mareado, ¿qué hago?',
+    keywords: ['me siento mareada', 'me siento mareado', 'estoy mareada', 'estoy mareado', 'me mareo', 'tengo mareo', 'mareada', 'mareado', 'se me va la cabeza', 'me da vueltas todo'],
+    answer: 'Siéntate o acuéstate ahora mismo, con calma. No te levantes de golpe ni manejes.',
+    steps: [
+      'Siéntate o acuéstate y afloja tu ropa.',
+      'Respira tranquilo, despacio. Si puedes tragar y no te lo prohibieron, toma sorbos pequeños de agua.',
+      'Si tienes aparato, mídete la presión y anota el número.',
+      'Llama a un familiar para que te acompañe.',
+      'Si hay dolor de pecho, falta de aire, debilidad de un lado, habla rara, desmayo, dolor de cabeza muy fuerte o visión borrosa, llama al 911.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'presion-baja',
+    question: 'Se me bajó la presión, ¿qué hago?',
+    keywords: ['se me bajo la presion', 'presion baja', 'tengo la presion baja', 'se me baja la presion'],
+    answer: 'Acuéstate con calma y levanta un poco los pies en una almohada. No te pares de golpe.',
+    steps: [
+      'Acuéstate y levanta un poco los pies. Afloja tu ropa.',
+      'Si puedes tragar y no te lo prohibieron, toma sorbos pequeños de agua.',
+      'No tomes medicina nueva ni cambies tu medicina recetada.',
+      'Mídete la presión otra vez en unos minutos, sentado o acostado.',
+      'Si te desmayas, hay dolor de pecho, falta de aire o no mejoras, llama al 911.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'presion-alta',
+    question: 'Se me subió la presión, ¿qué hago?',
+    keywords: ['se me subio la presion', 'presion alta', 'tengo la presion alta', 'se me sube la presion'],
+    answer: 'Siéntate tranquilo, con la espalda apoyada y los pies en el suelo. Respira despacio.',
+    steps: [
+      'Siéntate tranquilo unos minutos y afloja tu ropa. No hagas esfuerzo.',
+      'Mídete la presión otra vez, sentado y en calma, y anota el número.',
+      'Toma solo tu medicina ya recetada, como te la indicaron. No tomes otra ni la suspendas.',
+      'Llama a un familiar o a tu clínica para que te orienten hoy mismo.',
+      'Si hay dolor de pecho, falta de aire, debilidad de un lado, habla rara, dolor de cabeza muy fuerte o visión borrosa, llama al 911.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'me-siento-mal',
+    question: 'Me siento mal, ¿qué hago?',
+    keywords: ['me siento mal', 'me siento muy mal', 'no me siento bien', 'me siento enferma', 'me siento enfermo', 'estoy enferma', 'estoy enfermo'],
+    answer: 'Siéntate o acuéstate con calma y no te quedes solo. Avisemos a un familiar.',
+    steps: [
+      'Siéntate o acuéstate y afloja tu ropa. Respira tranquilo.',
+      'Si puedes tragar y no te lo prohibieron, toma sorbos pequeños de agua.',
+      'Llama a un familiar para que te acompañe.',
+      'Si hay dolor de pecho, falta de aire, debilidad de un lado, habla rara, desmayo o dolor muy fuerte, llama al 911.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'dolor-cabeza',
+    question: 'Me duele la cabeza, ¿qué hago?',
+    keywords: ['me duele la cabeza', 'dolor de cabeza', 'tengo dolor de cabeza'],
+    answer: 'Siéntate en un lugar tranquilo, con poca luz, y descansa un rato.',
+    steps: [
+      'Siéntate o acuéstate en un lugar tranquilo y afloja tu ropa.',
+      'Si puedes tragar y no te lo prohibieron, toma sorbos pequeños de agua.',
+      'No tomes medicina nueva; solo la que ya te recetaron, como te la indicaron.',
+      'Si el dolor es muy fuerte de repente, hay visión borrosa, debilidad de un lado, habla rara o vómito, llama al 911.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'me-cai',
+    question: 'Me caí, ¿qué hago?',
+    keywords: ['me cai', 'me he caido', 'tuve una caida', 'me resbale'],
+    answer: 'No te levantes de golpe. Quédate quieto un momento y revisa si te duele algo fuerte.',
+    steps: [
+      'No te levantes de golpe. Respira tranquilo.',
+      'Si puedes moverte sin dolor fuerte, siéntate despacio y pide ayuda a un familiar.',
+      'Si te pegaste en la cabeza, hay sangrado, dolor muy fuerte, no puedes moverte o te sientes mareado, llama al 911.',
+      'No manejes. Que alguien te acompañe hoy.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'fiebre',
+    question: 'Tengo fiebre, ¿qué hago?',
+    keywords: ['tengo fiebre', 'tengo calentura', 'estoy caliente', 'me siento con fiebre'],
+    answer: 'Descansa, ponte ropa ligera y toma sorbos pequeños de agua si puedes tragar.',
+    steps: [
+      'Descansa y ponte ropa ligera. No te tapes de más.',
+      'Toma sorbos pequeños de agua si puedes tragar y no te lo prohibieron.',
+      'Si tienes termómetro, mídete la temperatura y anótala.',
+      'Llama a un familiar o a tu clínica para que te orienten.',
+      'Si hay falta de aire, confusión, dolor de pecho o la fiebre no baja, llama al 911.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'dolor-estomago',
+    question: 'Me duele el estómago, ¿qué hago?',
+    keywords: ['me duele el estomago', 'dolor de estomago', 'me duele la panza', 'dolor de panza', 'tengo nauseas', 'quiero vomitar'],
+    answer: 'Siéntate o acuéstate de lado, con calma, y afloja tu ropa.',
+    steps: [
+      'Siéntate o acuéstate de lado y afloja tu ropa.',
+      'Si puedes tragar y no te lo prohibieron, toma sorbos muy pequeños de agua.',
+      'No tomes medicina nueva ni remedios fuertes.',
+      'Si el dolor es muy fuerte, hay vómito que no para, sangrado, fiebre alta o dolor de pecho, llama al 911.',
+    ],
+    feature: 'emergencia', health: true,
+  },
+  {
+    id: 'no-puedo-dormir',
+    question: 'No puedo dormir, ¿qué hago?',
+    keywords: ['no puedo dormir', 'no duermo', 'tengo insomnio', 'me desvelo'],
+    answer: 'Levántate un rato a un lugar con luz bajita y vuelve a la cama cuando te dé sueño.',
+    steps: [
+      'Apaga la tele y el teléfono un rato antes de dormir.',
+      'Toma algo tibio sin cafeína si no te lo prohibieron.',
+      'Respira despacio: entra el aire, sale el aire, varias veces.',
+      'No tomes medicina para dormir que no te hayan recetado.',
+      'Si esto pasa muchas noches, coméntalo en tu clínica.',
+    ],
+    feature: 'alarmas',
+  },
+  // --- Trámites y vida diaria ---
+  {
+    id: 'cita-issste',
+    question: '¿Cómo saco cita en el ISSSTE desde mi teléfono?',
+    keywords: ['cita en el issste', 'cita issste', 'sacar cita', 'saco cita', 'cita en mi clinica', 'cita medica como', 'como saco cita'],
+    answer: 'Puedes sacar tu cita desde el teléfono con la app del ISSSTE o llamando a citas. Ten a la mano tu credencial y tu CURP.',
+    steps: [
+      'Ten a la mano tu credencial del ISSSTE y tu CURP.',
+      'Abre la app ISSSTE Móvil en tu teléfono, o pide ayuda a un familiar para instalarla.',
+      'Entra con tus datos y busca «Citas» o «Cita médica».',
+      'Elige tu clínica, el día y la hora que te convengan.',
+      'Guarda el folio de tu cita, en papel o en una foto de la pantalla.',
+      'Si no puedes por la app, llama al teléfono de citas de tu clínica o pide ayuda a un familiar. No des tus datos a quien te llame ofreciendo citas.',
+    ],
+    feature: 'aplicaciones',
+  },
+  {
+    id: 'recarga',
+    question: '¿Cómo pido una recarga?',
+    keywords: ['pido una recarga', 'pedir una recarga', 'quiero una recarga', 'recarga de saldo', 'poner saldo', 'como recargo'],
+    answer: 'La recarga se pide en la tienda o farmacia diciendo tu número y tu compañía. Revisa el número antes de pagar.',
+    steps: [
+      'Ve a una tienda o farmacia que haga recargas.',
+      'Di tu número de teléfono despacio y tu compañía, por ejemplo Telcel o Movistar.',
+      'Di de cuánto la quieres y revisa que el número sea el tuyo antes de pagar.',
+      'Guarda el comprobante hasta que te llegue el mensaje de saldo.',
+      'Nunca des códigos que te lleguen por mensaje a quien te llame pidiéndolos.',
+    ],
+    feature: 'telefono',
+  },
+  {
+    id: 'saldo',
+    question: '¿Cómo veo mi saldo?',
+    keywords: ['veo mi saldo', 'ver mi saldo', 'cuanto saldo tengo', 'mi saldo como', 'se me acabaron los datos', 'sin datos', 'no tengo internet'],
+    answer: 'Tu saldo se ve en la app de tu compañía o marcando el código de tu compañía. Si se acabaron los datos, FerOs sigue llamando y poniendo alarmas sin internet.',
+    steps: [
+      'Abre la app de tu compañía, por ejemplo Mi Telcel, y entra con tu número.',
+      'Ahí ves tu saldo y tus datos. Si no tienes la app, pide ayuda a un familiar.',
+      'Si se acabaron los datos, conéctate al Wi-Fi de tu casa o pide una recarga.',
+      'Llamar, las alarmas y abrir apps de FerOs funcionan sin internet.',
+    ],
+    feature: 'aplicaciones',
+  },
+  {
+    id: 'cargar-telefono',
+    question: '¿Cómo cargo mi teléfono?',
+    keywords: ['cargo mi telefono', 'cargar el telefono como', 'se esta acabando la bateria', 'bateria baja que hago', 'como conecto el cargador'],
+    answer: 'Conecta el cable a tu teléfono y a la luz. La batería se ve arriba en Inicio.',
+    steps: [
+      'Busca tu cable y conéctalo al teléfono y a un enchufe de la pared.',
+      'En Inicio, arriba, FerOs te dice cuánta batería llevas.',
+      'Déjalo cargando un buen rato. Puedes seguir usándolo.',
+      'Si no carga, prueba otro enchufe y avisa a un familiar.',
+    ],
+    feature: 'inicio',
+  },
+  {
+    id: 'taxi-ayuda',
+    question: '¿Cómo pido un taxi o ayuda a un familiar?',
+    keywords: ['pido un taxi', 'pedir un taxi', 'quiero un taxi', 'ayuda a un familiar', 'que venga mi familia', 'necesito ayuda de mi familia'],
+    answer: 'Lo más seguro es llamar a un familiar o a un taxi de sitio conocido. No te subas con desconocidos que te ofrezcan llevarte.',
+    steps: [
+      'Di: llama a, y el nombre de tu familiar. FerOs llama directo.',
+      'O toca Contactos, luego Emergencia, y toca la foto de tu persona de confianza.',
+      'Si pides taxi, que sea de un sitio conocido y avisa a tu familia a dónde vas.',
+    ],
+    feature: 'emergencia',
+  },
+  {
+    id: 'fraude',
+    question: 'Me llaman pidiendo dinero o códigos, ¿qué hago?',
+    keywords: ['pidiendo dinero', 'me piden dinero', 'piden un codigo', 'llamada sospechosa', 'me quieren estafar', 'bloquear llamadas desconocidas', 'llamadas desconocidas', 'es un fraude'],
+    answer: 'Cuelga. Ningún banco ni familiar te pide códigos ni dinero por teléfono. Después llama tú a tu familiar a su número de siempre.',
+    steps: [
+      'Cuelga sin dar datos, códigos ni dinero, aunque digan que es urgente.',
+      'Llama tú a tu familiar a su número guardado y pregúntale si era él.',
+      'No toques enlaces de mensajes que no esperabas.',
+      'Si insisten, avisa a tu familia y no contestes números que no conoces.',
+    ],
+    feature: 'contactos',
+  },
+  {
+    id: 'altavoz',
+    question: '¿Cómo pongo el altavoz en una llamada?',
+    keywords: ['pongo el altavoz', 'poner altavoz', 'altavoz como', 'escuchar sin pegar el telefono'],
+    answer: 'Durante la llamada toca el botón Altavoz y ya se escucha fuerte, sin pegarte el teléfono.',
+    steps: [
+      'Cuando estés en la llamada, busca el botón «Altavoz».',
+      'Tócalo una vez. Para quitarlo, tócalo otra vez.',
+      'Si no se escucha, sube el volumen con el botón del costado.',
+    ],
+    feature: 'telefono',
+  },
+  {
+    id: 'ubicacion',
+    question: '¿Cómo mando mi ubicación a un familiar?',
+    keywords: ['mando mi ubicacion', 'mandar mi ubicacion', 'compartir ubicacion', 'que sepan donde estoy', 'donde estoy como aviso'],
+    answer: 'Tu ubicación se manda desde WhatsApp, en el chat de tu familiar. Si es una emergencia, mejor llama al 911 o a tu familiar.',
+    steps: [
+      'Di: manda WhatsApp a, y el nombre de tu familiar. Se abre su chat.',
+      'Toca el clip o el signo de más y elige «Ubicación».',
+      'Toca enviar. Tu familiar verá dónde estás en un mapa.',
+      'Si te sientes mal o no sabes dónde estás, llama a tu familiar o al 911.',
+    ],
+    feature: 'whatsapp',
   },
   {
     id: 'general',
@@ -582,6 +816,23 @@ export function parseCommand(text: string): VoiceIntent {
   const t = stripFillers(normalize(raw));
   if (!t) return {type: 'unknown', text: raw};
   const tokens = t.split(' ');
+
+  // 0) Terminar y 911: el 911 NUNCA se llama por voz; solo se muestra el
+  // botón que se mantiene presionado 2 segundos.
+  if (/^(ya termine|termine|eso es todo|nada mas|ya no|gracias eso es todo|adios|hasta luego)$/.test(t)) {
+    return {type: 'finish'};
+  }
+  if (/\b911\b/.test(t) || /llama a emergencias|llamar a emergencias|necesito una ambulancia|pide una ambulancia/.test(t)) {
+    return {type: 'emergency911'};
+  }
+  // Malestar dicho tal cual («me siento mareada»): recomendación inmediata.
+  const health = findHelp(t);
+  if (health?.health) return {type: 'help', topic: health.id};
+  // Afirmaciones de ayuda sin forma de pregunta.
+  if (/se me acabaron los datos|sin datos|no tengo internet|pidiendo dinero|piden un codigo|llamada sospechosa/.test(t)) {
+    const h = findHelp(t);
+    if (h) return {type: 'help', topic: h.id};
+  }
 
   // 1) Confirmaciones cortas
   if (/^(si|claro|orale|bueno|de acuerdo|hazlo|adelante|va|sale|correcto|eso|ok|esta bien)$/.test(t)) {
