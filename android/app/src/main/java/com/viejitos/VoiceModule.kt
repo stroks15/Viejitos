@@ -13,7 +13,7 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 
 /**
- * Puente de «Hablar con FerOs» con el reconocimiento de voz de Android.
+ * Puente del «Asistente» de FerOs con el reconocimiento de voz de Android.
  *
  * - startListening(): Promise<string> con lo que la persona dijo (es-MX).
  *   Rechaza con código y mensaje en español si no se pudo escuchar;
@@ -30,6 +30,7 @@ class VoiceModule(private val context: ReactApplicationContext) :
   private val mainHandler = Handler(Looper.getMainLooper())
   private var recognizer: SpeechRecognizer? = null
   private var pendingPromise: Promise? = null
+  private var triedOffline: Boolean = false
 
   override fun getName(): String = "VoiceModule"
 
@@ -46,17 +47,35 @@ class VoiceModule(private val context: ReactApplicationContext) :
   fun startListening(promise: Promise) {
     mainHandler.post {
       if (pendingPromise != null) {
-        promise.reject("VOICE_BUSY", "FerOs ya está escuchando.")
-        return@post
-      }
-      if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-        promise.reject(
-          "VOICE_UNAVAILABLE",
-          "Este teléfono no tiene reconocimiento de voz."
-        )
+        promise.reject("VOICE_BUSY", "Tu Asistente ya está escuchando.")
         return@post
       }
       pendingPromise = promise
+      triedOffline = true
+      beginListening(preferOffline = true)
+    }
+  }
+
+  /**
+   * Escucha pidiendo primero reconocimiento sin conexión
+   * (EXTRA_PREFER_OFFLINE): llamar, alarmas y abrir apps funcionan sin
+   * internet en los teléfonos que traen el paquete de voz en español.
+   * Si ese motor exige internet y falla por red, se reintenta una vez
+   * sin la preferencia; si tampoco se puede, el error se dice claro y
+   * la pantalla ofrece botones y texto, sin prometer lo que el
+   * teléfono no soporta.
+   */
+  private fun beginListening(preferOffline: Boolean) {
+    mainHandler.post {
+      if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+        finish {
+          it.reject(
+            "VOICE_UNAVAILABLE",
+            "Este teléfono no tiene reconocimiento de voz."
+          )
+        }
+        return@post
+      }
       try {
         val speech = SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = speech
@@ -82,6 +101,18 @@ class VoiceModule(private val context: ReactApplicationContext) :
           }
 
           override fun onError(error: Int) {
+            if (
+              preferOffline && triedOffline &&
+              (error == SpeechRecognizer.ERROR_NETWORK ||
+                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                error == SpeechRecognizer.ERROR_SERVER)
+            ) {
+              // El paquete sin conexión no está: un reintento normal.
+              triedOffline = false
+              cleanupRecognizer()
+              beginListening(preferOffline = false)
+              return
+            }
             val (code, message) = when (error) {
               SpeechRecognizer.ERROR_NO_MATCH ->
                 "VOICE_NO_MATCH" to "No se entendió lo que dijiste."
@@ -92,7 +123,7 @@ class VoiceModule(private val context: ReactApplicationContext) :
               SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                 "VOICE_NETWORK" to "Sin internet no puedo escucharte ahora."
               SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                "VOICE_BUSY" to "FerOs ya está escuchando."
+                "VOICE_BUSY" to "Tu Asistente ya está escuchando."
               SpeechRecognizer.ERROR_AUDIO ->
                 "VOICE_AUDIO" to "Hubo un problema con el micrófono."
               SpeechRecognizer.ERROR_SERVER ->
@@ -118,8 +149,7 @@ class VoiceModule(private val context: ReactApplicationContext) :
           putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000)
           putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000)
           putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000)
-          // Sin EXTRA_PREFER_OFFLINE: si el motor necesita internet lo usa,
-          // y si no hay, onError lo dice claro y la pantalla da respaldo.
+          putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
           putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         }
         speech.startListening(intent)

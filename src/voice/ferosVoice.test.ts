@@ -5,7 +5,7 @@
  *   node /tmp/feros-voice-test/ferosVoice.test.js
  * Sale con código 1 si algo falla.
  */
-import {findHelp, parseCommand} from './ferosVoice';
+import {HELP_ANSWERS, findHelp, parseCommand} from './ferosVoice';
 
 declare const process: {exitCode?: number};
 
@@ -144,6 +144,46 @@ for (const [q, id] of helpCases) {
   check(`findHelp «${q}»`, !!h && h.id === id && h.steps.length >= 2, h?.id);
 }
 check('findHelp sin relación devuelve null', findHelp('el clima de mañana') === null);
+
+
+// Salud y malestar: recomendación inmediata + oferta de 911 (health)
+intent('me siento mareada', {type: 'help', topic: 'mareada'});
+intent('estoy mareado', {type: 'help', topic: 'mareada'});
+intent('se me bajó la presión', {type: 'help', topic: 'presion-baja'});
+intent('se me subió la presión', {type: 'help', topic: 'presion-alta'});
+intent('me siento mal', {type: 'help', topic: 'me-siento-mal'});
+intent('me duele la cabeza', {type: 'help', topic: 'dolor-cabeza'});
+intent('me caí', {type: 'help', topic: 'me-cai'});
+intent('tengo fiebre', {type: 'help', topic: 'fiebre'});
+intent('me duele el estómago', {type: 'help', topic: 'dolor-estomago'});
+intent('no puedo dormir', {type: 'help', topic: 'no-puedo-dormir'});
+for (const id of ['mareada', 'presion-baja', 'presion-alta', 'me-siento-mal', 'dolor-cabeza', 'me-cai', 'fiebre', 'dolor-estomago']) {
+  const h = HELP_ANSWERS.find(x => x.id === id);
+  check(`salud «${id}» ofrece 911 y trae pasos`, !!h?.health && h.steps.some(st => st.includes('911')), h?.id);
+}
+
+// Trámites y vida diaria
+intent('¿Cómo saco cita en el ISSSTE desde mi teléfono?', {type: 'help', topic: 'cita-issste'});
+intent('¿cómo pido una recarga?', {type: 'help', topic: 'recarga'});
+intent('¿cómo veo mi saldo?', {type: 'help', topic: 'saldo'});
+intent('se me acabaron los datos', {type: 'help', topic: 'saldo'});
+intent('¿cómo cargo mi teléfono?', {type: 'help', topic: 'cargar-telefono'});
+intent('¿cómo pido un taxi?', {type: 'help', topic: 'taxi-ayuda'});
+intent('me llaman pidiendo dinero', {type: 'help', topic: 'fraude'});
+intent('¿cómo pongo el altavoz?', {type: 'help', topic: 'altavoz'});
+intent('¿cómo mando mi ubicación a un familiar?', {type: 'help', topic: 'ubicacion'});
+
+// 911: nunca se llama por voz; solo se muestra el botón mantenido.
+// Un «sí» hablado es confirmación genérica, jamás una llamada al 911.
+intent('llama al 911', {type: 'emergency911'});
+intent('necesito una ambulancia', {type: 'emergency911'});
+check('«sí» no es llamada al 911', parseCommand('sí').type === 'confirmYes');
+check('ningún comando de voz llama al 911 directo',
+  ['llama al 911', '911', 'sí', 'claro'].every(q => parseCommand(q).type !== 'call'));
+
+// Terminar la conversación con el Asistente
+intent('ya terminé', {type: 'finish'});
+intent('eso es todo', {type: 'finish'});
 
 console.log(`\n${passed} pruebas pasaron, ${failed} fallaron.`);
 if (failed > 0) process.exitCode = 1;

@@ -1,21 +1,20 @@
 /**
- * Pantalla «Hablar con FerOs»: escucha con el reconocimiento de voz de
- * Android (módulo nativo VoiceModule, es-MX), interpreta con el motor puro
- * de src/voice/ferosVoice y le pasa la intención a App.tsx por onCommand.
+ * Pantalla «Asistente»: se abre con una sola presión, saluda de buen modo,
+ * da sugerencias y, al terminar de hablar, escucha de manera automática
+ * sin que la persona presione nada otra vez. Después de cada respuesta o
+ * acción que no sale de la app vuelve a escuchar sola, hasta que la
+ * persona dice «ya terminé» o toca Terminar.
  *
- * Contrato con App.tsx:
- * - onCommand(intent, raw) puede devolver:
- *     {needsConfirm: 'Voy a llamar a Ana, ¿sí o no?'} → esta pantalla
- *        muestra SÍ/NO grandes (y también escucha la respuesta); si la
- *        persona confirma, reenvía la MISMA intención con `confirmed: true`
- *        y entonces App.tsx la ejecuta sin volver a preguntar.
- *     {reply: '...'} → se muestra en grande y se dice en voz.
- *     {helpFeature: 'compras'} → además muestra el botón «Ir ahora».
- *     void → App.tsx ya navegó/ejecutó; aquí solo se ofrece hablar otra vez.
- * - Las preguntas de ayuda (intent.type === 'help') las responde esta
- *   pantalla con HELP_ANSWERS; «Ir ahora» manda {type:'open', feature}.
- * - Nunca se queda trabada: sin micrófono, sin permiso o con error muestra
- *   botones grandes de respaldo y un campo para escribir el comando.
+ * - Escucha con el reconocimiento de voz de Android (VoiceModule, es-MX,
+ *   preferencia sin conexión) e interpreta con el motor puro de
+ *   src/voice/ferosVoice. App.tsx ejecuta la intención por onCommand.
+ * - Llamar NO pide confirmación. Crear alarma/medicina/compra sí pide
+ *   SÍ/NO (botones y voz) y se reenvía con `confirmed: true`.
+ * - Malestar: recomendación inmediata segura y oferta de 911 SOLO con
+ *   botón mantenido 2 segundos con progreso visible. Un «sí» hablado
+ *   nunca llama al 911.
+ * - Nunca se queda trabada: sin micrófono, sin permiso o sin internet
+ *   (si el motor lo exige) muestra botones grandes y campo de texto.
  */
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
@@ -47,6 +46,10 @@ export type TalkToFerOsProps = {
   onClose: () => void;
   onSpeak: (s: string) => void;
   onCommand: (intent: VoiceIntent, raw: string) => TalkCommandResult;
+  /** Llamada directa sin confirmación (911 y familiar de emergencia). */
+  onCallNumber: (phone: string) => void;
+  /** Primera persona de emergencia, si hay, para «Llamar a un familiar». */
+  emergencyContact?: {name: string; phone: string} | null;
   fontSize: number;
   contrast?: boolean;
 };
@@ -61,11 +64,25 @@ const VoiceModule: VoiceNativeModule | undefined =
   NativeModules.VoiceModule as VoiceNativeModule | undefined;
 
 type Phase =
+  | 'hablando'
   | 'escuchando'
   | 'confirmar'
   | 'respuesta'
   | 'ayuda'
+  | 'salud'
   | 'no-pude';
+
+const GREETING =
+  'Hola, soy tu Asistente. ¿Qué deseas? Puedes pedirme llamar a alguien, poner una alarma, abrir una app o preguntarme cómo hacer algo.';
+
+const SUGGESTIONS: {label: string; text: string}[] = [
+  {label: 'Llamar a alguien', text: 'quiero llamar'},
+  {label: 'Poner una alarma', text: 'cómo pongo una alarma'},
+  {label: 'Abrir una app', text: 'todas las aplicaciones'},
+  {label: 'Me siento mareada', text: 'me siento mareada'},
+  {label: '¿Qué tengo hoy?', text: 'qué tengo hoy'},
+  {label: 'Ayuda', text: 'ayuda'},
+];
 
 const FALLBACK: {label: string; intent: VoiceIntent}[] = [
   {label: 'Llamar', intent: {type: 'open', feature: 'telefono'}},
@@ -75,39 +92,47 @@ const FALLBACK: {label: string; intent: VoiceIntent}[] = [
   {label: 'Ayuda', intent: {type: 'help', topic: 'general'}},
 ];
 
+/** Tiempo estimado de la voz para no escucharse a sí misma. */
+function speechMs(text: string): number {
+  return Math.min(14000, Math.max(1200, 500 + text.length * 78));
+}
+
 export default function TalkToFerOs({
   onClose,
   onSpeak,
   onCommand,
+  onCallNumber,
+  emergencyContact,
   fontSize,
   contrast,
 }: TalkToFerOsProps) {
-  const [phase, setPhase] = useState<Phase>('escuchando');
+  const [phase, setPhase] = useState<Phase>('hablando');
   const [heard, setHeard] = useState('');
-  const [message, setMessage] = useState('Te escucho, ¿qué necesitas?');
+  const [message, setMessage] = useState(GREETING);
   const [help, setHelp] = useState<HelpAnswer | null>(null);
   const [helpFeature, setHelpFeature] = useState<string | undefined>();
   const [typed, setTyped] = useState('');
   const [showTyped, setShowTyped] = useState(false);
+  const [holdProgress, setHoldProgress] = useState(0);
   const pendingRef = useRef<{intent: VoiceIntent; raw: string} | null>(null);
   const failuresRef = useRef(0);
   const listenTokenRef = useRef(0);
   const closedRef = useRef(false);
+  const holdTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pulse = useRef(new Animated.Value(1)).current;
 
   const colors = contrast
     ? {
         fondo: '#000000', tarjeta: '#1A1A1A', texto: '#FFFFFF',
         suave: '#E8E8E8', coral: '#FF6B35', teal: '#7FE3D0',
-        borde: '#FFFFFF', si: '#22C55E', no: '#FF5252',
+        borde: '#FFFFFF', si: '#22C55E', no: '#FF5252', peligro: '#D32F2F',
       }
     : {
         fondo: '#FFF7E8', tarjeta: '#FFFFFF', texto: '#17212B',
         suave: '#536170', coral: '#FF6B35', teal: '#0D5C5C',
-        borde: '#EADFC8', si: '#22C55E', no: '#C0392B',
+        borde: '#EADFC8', si: '#22C55E', no: '#C0392B', peligro: '#C0392B',
       };
 
-  // Círculo coral pulsante solo mientras escucha.
   useEffect(() => {
     if (phase !== 'escuchando') {
       pulse.setValue(1);
@@ -123,16 +148,23 @@ export default function TalkToFerOs({
     return () => loop.stop();
   }, [phase, pulse]);
 
+  const stopHold = useCallback(() => {
+    if (holdTimerRef.current) clearInterval(holdTimerRef.current);
+    holdTimerRef.current = null;
+    setHoldProgress(0);
+  }, []);
+
   const close = useCallback(() => {
     closedRef.current = true;
     listenTokenRef.current += 1;
+    stopHold();
     try {
       VoiceModule?.stopListening?.();
     } catch {
       // Sin módulo nativo no hay nada que detener.
     }
     onClose();
-  }, [onClose]);
+  }, [onClose, stopHold]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -142,30 +174,71 @@ export default function TalkToFerOs({
     return () => sub.remove();
   }, [close]);
 
+  /** Habla y, al terminar de hablar, escucha automáticamente. */
+  const speakThenListen = useCallback(
+    (text: string, nextPhase: Phase = 'respuesta') => {
+      setMessage(text);
+      setPhase(nextPhase);
+      onSpeak(text);
+      const token = ++listenTokenRef.current;
+      setTimeout(() => {
+        if (closedRef.current || listenTokenRef.current !== token) return;
+        void listenRef.current();
+      }, speechMs(text));
+    },
+    [onSpeak],
+  );
+
   const showReply = useCallback(
     (reply: string, feature?: string) => {
       setHelp(null);
       setHelpFeature(feature);
-      setMessage(reply);
-      setPhase('respuesta');
-      onSpeak(reply);
+      speakThenListen(reply, 'respuesta');
     },
-    [onSpeak],
+    [speakThenListen],
   );
 
   const showHelp = useCallback(
     (answer: HelpAnswer) => {
       setHelp(answer);
       setHelpFeature(answer.feature);
-      setMessage(answer.answer);
-      setPhase('ayuda');
-      onSpeak(answer.answer);
+      if (answer.health) {
+        // Recomendación inmediata y oferta de 911 solo con botón mantenido.
+        // Aquí NO se escucha un «sí»: el 911 nunca se confirma por voz.
+        const spoken =
+          answer.answer +
+          ' ¿Quieres que llame al 911? Mantén presionado el botón rojo por 2 segundos.';
+        setMessage(spoken);
+        setPhase('salud');
+        onSpeak(spoken);
+        return;
+      }
+      speakThenListen(answer.answer, 'ayuda');
     },
-    [onSpeak],
+    [onSpeak, speakThenListen],
   );
+
+  const showEmergency911 = useCallback(() => {
+    setHelp(null);
+    setHelpFeature(undefined);
+    const spoken =
+      'Para llamar al 911, mantén presionado el botón rojo por 2 segundos. Si sueltas antes, se cancela.';
+    setMessage(spoken);
+    setPhase('salud');
+    onSpeak(spoken);
+  }, [onSpeak]);
 
   const dispatch = useCallback(
     (intent: VoiceIntent, raw: string) => {
+      if (intent.type === 'finish') {
+        onSpeak('Claro, aquí estoy cuando me necesites.');
+        close();
+        return;
+      }
+      if (intent.type === 'emergency911') {
+        showEmergency911();
+        return;
+      }
       if (intent.type === 'help') {
         const answer =
           HELP_ANSWERS.find(h => h.id === intent.topic) || findHelp(raw);
@@ -185,11 +258,7 @@ export default function TalkToFerOs({
         pendingRef.current = {intent, raw};
         setHelp(null);
         setHelpFeature(undefined);
-        setMessage(result.needsConfirm);
-        setPhase('confirmar');
-        onSpeak(result.needsConfirm);
-        // También escucha el «sí» o «no» hablado; los botones quedan.
-        void listenRef.current(true);
+        speakThenListen(result.needsConfirm, 'confirmar');
         return;
       }
       pendingRef.current = null;
@@ -198,14 +267,14 @@ export default function TalkToFerOs({
       } else if (result?.helpFeature) {
         showReply('Listo.', result.helpFeature);
       } else {
-        // App.tsx ya navegó o ejecutó; si la pantalla sigue aquí, ofrece seguir.
+        // App.tsx ya navegó o ejecutó (llamada, abrir app): si esta
+        // pantalla sigue aquí, sigue escuchando sola.
         setHelp(null);
         setHelpFeature(undefined);
-        setMessage('Listo. ¿Necesitas algo más?');
-        setPhase('respuesta');
+        speakThenListen('Listo. ¿Qué más deseas?', 'respuesta');
       }
     },
-    [onCommand, onSpeak, showHelp, showReply],
+    [close, onCommand, onSpeak, showEmergency911, showHelp, showReply, speakThenListen],
   );
 
   const handleText = useCallback(
@@ -215,7 +284,6 @@ export default function TalkToFerOs({
       setHeard(clean);
       const intent = parseCommand(clean);
 
-      // Respuesta hablada a una confirmación pendiente.
       if (pendingRef.current) {
         if (intent.type === 'confirmYes') {
           const pending = pendingRef.current;
@@ -225,43 +293,44 @@ export default function TalkToFerOs({
         }
         if (intent.type === 'confirmNo') {
           pendingRef.current = null;
-          showReply('Está bien, no hago nada. ¿Necesitas otra cosa?');
+          showReply('Está bien, no hago nada. ¿Qué más deseas?');
           return;
         }
-        // Dijo otra cosa: se cancela lo pendiente y se atiende lo nuevo.
         pendingRef.current = null;
       }
 
       if (intent.type === 'unknown') {
         failuresRef.current += 1;
         if (failuresRef.current === 1) {
-          const msg = 'No te entendí, ¿puedes repetirlo?';
-          setMessage(msg);
-          onSpeak(msg);
-          setPhase('escuchando');
-          void listenRef.current();
+          speakThenListen(
+            'No te entendí. Puedes decirme: llama a alguien, pon una alarma, abre una app, o pregúntame cómo hacer algo.',
+            'escuchando',
+          );
         } else {
           failuresRef.current = 0;
-          const msg = 'No te entendí. Toca lo que necesitas:';
+          const msg = 'No te entendí. Toca lo que necesitas o escribe tu pedido:';
           setMessage(msg);
           onSpeak(msg);
           setPhase('no-pude');
+          setShowTyped(true);
         }
         return;
       }
       failuresRef.current = 0;
       dispatch(intent, clean);
     },
-    [dispatch, onSpeak, showReply],
+    [dispatch, onSpeak, showReply, speakThenListen],
   );
 
-  const listen = useCallback(async (keepConfirm = false) => {
+  const listen = useCallback(async () => {
     const token = ++listenTokenRef.current;
     const stillCurrent = () => !closedRef.current && listenTokenRef.current === token;
 
     if (!VoiceModule?.startListening) {
       if (stillCurrent()) {
-        setMessage('No puedo escucharte ahora, toca lo que necesitas:');
+        setMessage(
+          'En este teléfono no puedo escuchar sin tocar. Toca lo que necesitas o escribe tu pedido:',
+        );
         setPhase('no-pude');
         setShowTyped(true);
       }
@@ -276,7 +345,7 @@ export default function TalkToFerOs({
           {
             title: 'Micrófono para escucharte',
             message:
-              'FerOs necesita el micrófono para escucharte cuando le hablas. No guarda grabaciones.',
+              'Tu Asistente necesita el micrófono para escucharte cuando le hablas. No guarda grabaciones.',
             buttonPositive: 'Permitir',
             buttonNegative: 'Ahora no',
           },
@@ -286,23 +355,18 @@ export default function TalkToFerOs({
         }
       }
       if (!stillCurrent()) return;
-      if (!keepConfirm) setPhase('escuchando');
-      // Espera a que FerOs termine de hablar para no escucharse a sí mismo.
-      await new Promise<void>(resolve => setTimeout(resolve, 1000));
-      if (!stillCurrent()) return;
-      // Red de seguridad: nunca quedarse «escuchando» para siempre.
+      setPhase(prev => (prev === 'confirmar' ? 'confirmar' : 'escuchando'));
       const text = await Promise.race([
         VoiceModule.startListening(),
         new Promise<string>((_, reject) =>
-          setTimeout(() => reject(new Error('tardo-mucho')), 20000),
+          setTimeout(() => reject(new Error('tardo-mucho')), 25000),
         ),
       ]);
       if (!stillCurrent()) return;
       handleText(text);
     } catch (error) {
       if (!stillCurrent()) return;
-      // Si solo falló la escucha del sí/no, los botones SÍ/NO siguen ahí.
-      if (pendingRef.current) return;
+      if (pendingRef.current) return; // botones SÍ/NO siguen ahí
       try {
         VoiceModule.stopListening?.();
       } catch {
@@ -312,9 +376,9 @@ export default function TalkToFerOs({
       const msg =
         code === 'sin-permiso'
           ? 'Sin el micrófono no puedo escucharte. Toca lo que necesitas o escribe tu pedido:'
-          : 'No puedo escucharte ahora, toca lo que necesitas:';
+          : 'Ahora no puedo escucharte. Si tu teléfono necesita internet para oírte y no hay, toca lo que necesitas o escribe tu pedido:';
       setMessage(msg);
-      onSpeak('No puedo escucharte ahora, toca lo que necesitas.');
+      onSpeak('Ahora no puedo escucharte. Toca lo que necesitas.');
       setPhase('no-pude');
       setShowTyped(true);
     }
@@ -323,10 +387,9 @@ export default function TalkToFerOs({
   const listenRef = useRef(listen);
   listenRef.current = listen;
 
-  // Al abrir: saluda en voz y empieza a escuchar.
+  // Una sola presión para abrir: saluda con sugerencias y escucha sola.
   useEffect(() => {
-    onSpeak('Te escucho, ¿qué necesitas?');
-    void listenRef.current();
+    speakThenListen(GREETING, 'hablando');
     return () => {
       closedRef.current = true;
       listenTokenRef.current += 1;
@@ -347,21 +410,29 @@ export default function TalkToFerOs({
     if (yes) {
       dispatch({...pending.intent, confirmed: true}, pending.raw);
     } else {
-      showReply('Está bien, no hago nada. ¿Necesitas otra cosa?');
+      showReply('Está bien, no hago nada. ¿Qué más deseas?');
     }
   };
 
-  const speakAgain = () => {
-    setHeard('');
-    setHelp(null);
-    setHelpFeature(undefined);
-    setMessage('Te escucho, ¿qué necesitas?');
-    onSpeak('Te escucho, ¿qué necesitas?');
-    void listen();
+  // 911: solo manteniendo el botón 2 segundos, con progreso visible.
+  const startHold911 = () => {
+    stopHold();
+    const started = Date.now();
+    holdTimerRef.current = setInterval(() => {
+      const pct = Math.min(100, ((Date.now() - started) / 2000) * 100);
+      setHoldProgress(pct);
+      if (pct >= 100) {
+        stopHold();
+        onSpeak('Llamando al 911. Quédate en la línea.');
+        setMessage('Llamando al 911. Quédate en la línea.');
+        onCallNumber('911');
+      }
+    }, 50);
   };
 
   const big = Math.max(18, fontSize);
   const styles = makeStyles(colors, big);
+  const listening = phase === 'escuchando' || phase === 'confirmar';
 
   return (
     <View style={styles.root}>
@@ -372,10 +443,23 @@ export default function TalkToFerOs({
             phase === 'escuchando' && {transform: [{scale: pulse}]},
           ]}
           accessibilityLabel={
-            phase === 'escuchando' ? 'FerOs te está escuchando' : 'Hablar con FerOs'
+            phase === 'escuchando'
+              ? 'Tu Asistente te está escuchando'
+              : 'Asistente'
           }>
           <Text style={styles.circleText}>🎙</Text>
         </Animated.View>
+
+        <Text style={styles.title}>Asistente</Text>
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {phase === 'escuchando'
+            ? 'Te escucho… habla con calma'
+            : phase === 'hablando'
+              ? 'Tu Asistente te está hablando…'
+              : phase === 'confirmar'
+                ? 'Te escucho… di sí o no, o toca un botón'
+                : ''}
+        </Text>
 
         <Text style={styles.message} accessibilityLiveRegion="polite">
           {message}
@@ -383,6 +467,22 @@ export default function TalkToFerOs({
 
         {!!heard && phase !== 'escuchando' && (
           <Text style={styles.heard}>Entendí: «{heard}»</Text>
+        )}
+
+        {(phase === 'escuchando' || phase === 'hablando') && (
+          <View style={styles.suggestions}>
+            <Text style={styles.suggestionsTitle}>Puedes pedirme:</Text>
+            {SUGGESTIONS.map(s => (
+              <Pressable
+                key={s.label}
+                style={styles.chip}
+                onPress={() => handleText(s.text)}
+                accessibilityRole="button"
+                accessibilityLabel={s.label}>
+                <Text style={styles.chipText}>{s.label}</Text>
+              </Pressable>
+            ))}
+          </View>
         )}
 
         {phase === 'confirmar' && (
@@ -404,7 +504,7 @@ export default function TalkToFerOs({
           </View>
         )}
 
-        {phase === 'ayuda' && help && (
+        {(phase === 'ayuda' || phase === 'salud') && help && (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>{help.question}</Text>
             {help.steps.map((step, i) => (
@@ -412,6 +512,49 @@ export default function TalkToFerOs({
                 {i + 1}. {step}
               </Text>
             ))}
+          </View>
+        )}
+
+        {phase === 'salud' && (
+          <View style={styles.healthBox}>
+            <Pressable
+              style={[styles.holdButton, {backgroundColor: colors.peligro}]}
+              onPressIn={startHold911}
+              onPressOut={stopHold}
+              accessibilityRole="button"
+              accessibilityLabel="Mantén presionado 2 segundos para llamar al 911">
+              <Text style={styles.holdButtonText}>
+                Mantén presionado 2 segundos{'\n'}para llamar al 911
+              </Text>
+              <View style={styles.holdTrack}>
+                <View
+                  style={[styles.holdFill, {width: `${holdProgress}%`}]}
+                />
+              </View>
+            </Pressable>
+            {!!emergencyContact?.phone && (
+              <Pressable
+                style={[styles.wideButton, {backgroundColor: colors.teal}]}
+                onPress={() => {
+                  onSpeak(`Llamando a ${emergencyContact.name}.`);
+                  onCallNumber(emergencyContact.phone);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Llamar a un familiar: ${emergencyContact.name}`}>
+                <Text style={styles.wideButtonText}>
+                  Llamar a {emergencyContact.name}
+                </Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={styles.fallbackButton}
+              onPress={() =>
+                showReply('Qué bueno. Aquí estoy; dime qué deseas.')
+              }
+              accessibilityRole="button"
+              accessibilityLabel="No, estoy bien">
+              <Text style={styles.fallbackText}>No, estoy bien</Text>
+            </Pressable>
           </View>
         )}
 
@@ -442,16 +585,6 @@ export default function TalkToFerOs({
           </View>
         )}
 
-        {(phase === 'respuesta' || phase === 'ayuda' || phase === 'no-pude') && (
-          <Pressable
-            style={[styles.wideButton, {backgroundColor: colors.coral}]}
-            onPress={speakAgain}
-            accessibilityRole="button"
-            accessibilityLabel="Hablar otra vez">
-            <Text style={styles.wideButtonText}>Hablar otra vez</Text>
-          </Pressable>
-        )}
-
         {showTyped ? (
           <View style={styles.typedBox}>
             <TextInput
@@ -479,7 +612,7 @@ export default function TalkToFerOs({
             </Pressable>
           </View>
         ) : (
-          phase === 'escuchando' && (
+          listening && (
             <Pressable
               style={styles.textLink}
               onPress={() => setShowTyped(true)}
@@ -495,8 +628,8 @@ export default function TalkToFerOs({
         style={styles.cancel}
         onPress={close}
         accessibilityRole="button"
-        accessibilityLabel="Cancelar y regresar">
-        <Text style={styles.cancelText}>Cancelar</Text>
+        accessibilityLabel="Terminar y regresar">
+        <Text style={styles.cancelText}>Terminar</Text>
       </Pressable>
     </View>
   );
@@ -505,30 +638,46 @@ export default function TalkToFerOs({
 type Palette = {
   fondo: string; tarjeta: string; texto: string; suave: string;
   coral: string; teal: string; borde: string; si: string; no: string;
+  peligro: string;
 };
 
 function makeStyles(c: Palette, big: number) {
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: c.fondo},
     content: {
-      padding: 20, paddingTop: 36, alignItems: 'center', gap: 18,
+      padding: 20, paddingTop: 28, alignItems: 'center', gap: 16,
       paddingBottom: 28,
     },
     circle: {
-      width: 150, height: 150, borderRadius: 75, backgroundColor: c.coral,
+      width: 140, height: 140, borderRadius: 70, backgroundColor: c.coral,
       alignItems: 'center', justifyContent: 'center',
       shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 12,
       shadowOffset: {width: 0, height: 4}, elevation: 5,
     },
-    circleText: {fontSize: 64, color: '#FFFFFF'},
+    circleText: {fontSize: 60, color: '#FFFFFF'},
+    title: {fontSize: big + 14, fontWeight: '900', color: c.teal},
+    status: {
+      fontSize: big, fontWeight: '800', color: c.teal, textAlign: 'center',
+      minHeight: big * 1.3,
+    },
     message: {
-      fontSize: big + 8, lineHeight: (big + 8) * 1.3, fontWeight: '800',
+      fontSize: big + 6, lineHeight: (big + 6) * 1.3, fontWeight: '800',
       color: c.texto, textAlign: 'center',
     },
     heard: {
       fontSize: big, lineHeight: big * 1.35, color: c.suave,
       textAlign: 'center',
     },
+    suggestions: {alignSelf: 'stretch', gap: 10},
+    suggestionsTitle: {
+      fontSize: big, fontWeight: '800', color: c.suave, textAlign: 'center',
+    },
+    chip: {
+      minHeight: 64, borderRadius: 22, backgroundColor: c.tarjeta,
+      borderWidth: 2, borderColor: c.borde, alignItems: 'center',
+      justifyContent: 'center', paddingHorizontal: 16,
+    },
+    chipText: {fontSize: big + 2, fontWeight: '800', color: c.texto},
     row: {flexDirection: 'row', gap: 16, alignSelf: 'stretch'},
     bigButton: {
       flex: 1, minHeight: 92, borderRadius: 24, alignItems: 'center',
@@ -541,6 +690,20 @@ function makeStyles(c: Palette, big: number) {
     },
     cardTitle: {fontSize: big + 4, fontWeight: '800', color: c.texto},
     step: {fontSize: big, lineHeight: big * 1.4, color: c.texto},
+    healthBox: {alignSelf: 'stretch', gap: 14},
+    holdButton: {
+      minHeight: 118, borderRadius: 26, alignItems: 'center',
+      justifyContent: 'center', padding: 16, gap: 12,
+    },
+    holdButtonText: {
+      fontSize: big + 8, lineHeight: (big + 8) * 1.25, fontWeight: '900',
+      color: '#FFFFFF', textAlign: 'center',
+    },
+    holdTrack: {
+      alignSelf: 'stretch', height: 14, borderRadius: 7,
+      backgroundColor: 'rgba(255,255,255,0.35)', overflow: 'hidden',
+    },
+    holdFill: {height: '100%', backgroundColor: '#FFFFFF', borderRadius: 7},
     wideButton: {
       alignSelf: 'stretch', minHeight: 76, borderRadius: 24,
       alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16,
@@ -550,7 +713,7 @@ function makeStyles(c: Palette, big: number) {
     fallbackButton: {
       minHeight: 76, borderRadius: 24, backgroundColor: c.tarjeta,
       borderWidth: 2, borderColor: c.borde, alignItems: 'center',
-      justifyContent: 'center',
+      justifyContent: 'center', paddingHorizontal: 16,
     },
     fallbackText: {fontSize: big + 6, fontWeight: '800', color: c.texto},
     typedBox: {alignSelf: 'stretch', gap: 12},
