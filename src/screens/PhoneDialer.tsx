@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import {ActivityIndicator,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import {ActivityIndicator,FlatList,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
 
 export type CallLogEntry={number:string;name:string;type:string;date:number;duration:number};
 export type PhoneContact={id:string;name:string;photoUri?:string;phoneNumbers:string[]};
@@ -14,9 +14,10 @@ type Props={
  onLoadCallLog:()=>void;
  onCall:(phone:string)=>void;
  onOpenSystemDialer:()=>void;
+ onSaveContact?:(number:string)=>void;
  onClose:()=>void;
  fontSize:number;
- /** Primer toque selecciona y dice el nombre; segundo ejecuta (twoTap de App). */
+ /** Un toque: dice el nombre en voz alta y luego abre (twoTap de App). */
  onSelectTap?:(key:string,label:string,fn:()=>void)=>void;
  selectedItem?:string|null;
  onSpeak?:(text:string)=>void;
@@ -47,7 +48,7 @@ const formatDate=(ms:number)=>{
  return d.toLocaleDateString('es-MX',{day:'numeric',month:'short'})+' · '+d.toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'});
 };
 
-export default function PhoneDialer({contacts,contactsLoading,initialNumber,callLog,callLogLoading,callLogPermission,onLoadCallLog,onCall,onOpenSystemDialer,onClose,fontSize,onSelectTap,selectedItem,onSpeak}:Props){
+export default function PhoneDialer({contacts,contactsLoading,initialNumber,callLog,callLogLoading,callLogPermission,onLoadCallLog,onCall,onOpenSystemDialer,onSaveContact,onClose,fontSize,onSelectTap,selectedItem,onSpeak}:Props){
  const selectTap=onSelectTap||((_k:string,_l:string,fn:()=>void)=>fn());
  const [tab,setTab]=useState<'teclado'|'recientes'|'contactos'>('teclado');
  const [dialed,setDialed]=useState('');
@@ -75,7 +76,7 @@ export default function PhoneDialer({contacts,contactsLoading,initialNumber,call
   return contacts.filter(c=>c.name.toLocaleLowerCase('es-MX').includes(q)||c.phoneNumbers.some(p=>p.toLowerCase().includes(q)));
  },[contacts,search]);
 
- const pressKey=(key:string)=>setDialed(v=>(v+key).slice(0,15));
+ const pressKey=(key:string)=>{onSpeak?.(key==='*'?'asterisco':key==='#'?'gato':key);setDialed(v=>(v+key).slice(0,15));};
 
  const tabButton=(id:'teclado'|'recientes'|'contactos',label:string)=>(
   <TouchableOpacity key={id} style={[s.tab,tab===id?s.tabActive:null]} onPress={()=>{onSpeak?.(label.charAt(0)+label.slice(1).toLowerCase());setTab(id);}}>
@@ -98,15 +99,18 @@ export default function PhoneDialer({contacts,contactsLoading,initialNumber,call
      </TouchableOpacity>
     ))}
    </View>
+   <TouchableOpacity style={[s.callBtn,{backgroundColor:dialed?'#16834A':'#9AA7B4'},selectedItem==='dial-call'?{borderWidth:5,borderColor:'#E8A400'}:null]} onPress={()=>{if(dialed)selectTap('dial-call','Llamar a '+(match?match.name:dialed),()=>onCall(dialed));}} disabled={!dialed} accessibilityLabel="Llamar">
+    <Text style={s.callText}>☎ LLAMAR</Text>
+   </TouchableOpacity>
    <View style={s.keyRow}>
-    <TouchableOpacity style={[s.actionBtn,{backgroundColor:'#687582'}]} onPress={()=>setDialed(v=>v.slice(0,-1))} disabled={!dialed}>
+    <TouchableOpacity style={[s.actionBtn,{backgroundColor:'#687582'}]} onPress={()=>{onSpeak?.('Borrar');setDialed(v=>v.slice(0,-1));}} onLongPress={()=>{onSpeak?.('Borrar todo el número');setDialed('');}} disabled={!dialed} accessibilityLabel="Borrar un dígito. Mantén pulsado para borrar todo">
      <Text style={s.actionText}>⌫ BORRAR</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={[s.actionBtn,{backgroundColor:dialed?'#16834A':'#9AA7B4'}]} onPress={()=>{if(dialed)onCall(dialed);}} disabled={!dialed}>
-     <Text style={s.actionText}>☎ LLAMAR</Text>
+    <TouchableOpacity style={[s.actionBtn,{backgroundColor:dialed?'#245C91':'#9AA7B4'},selectedItem==='dial-save'?{borderWidth:5,borderColor:'#E8A400'}:null]} onPress={()=>{if(dialed)selectTap('dial-save','Guardar contacto '+dialed,()=>onSaveContact?.(dialed));}} disabled={!dialed} accessibilityLabel="Guardar contacto">
+     <Text style={s.actionText}>＋ GUARDAR CONTACTO</Text>
     </TouchableOpacity>
    </View>
-   <Text style={s.hint}>Toca un dígito para marcar. Mantén pulsado el 0 para el signo +. Si el número es de un contacto guardado, verás su nombre arriba.</Text>
+   <Text style={s.hint}>Marca el número y toca LLAMAR. Mantén pulsado el 0 para el signo + y BORRAR para quitar todo. Si el número es de un contacto guardado, verás su nombre arriba.</Text>
   </ScrollView>:null}
   {tab==='recientes'?<ScrollView contentContainerStyle={s.list}>
    <View style={s.filters}>
@@ -120,27 +124,27 @@ export default function PhoneDialer({contacts,contactsLoading,initialNumber,call
    {!callLogPermission?<View style={s.notice}><Text style={s.noticeText}>FerOs necesita permiso para mostrar el historial de llamadas.</Text><TouchableOpacity style={s.refreshBtn} onPress={()=>{onSpeak?.('Dar permiso de historial de llamadas');onLoadCallLog();}}><Text style={s.refreshText}>DAR PERMISO</Text></TouchableOpacity></View>
    :callLogLoading?<ActivityIndicator size="large" color="#1976D2"/>
    :filteredLog.length===0?<Text style={s.empty}>No hay llamadas {filter==='todas'?'registradas':filter}.</Text>
-   :filteredLog.map((entry,i)=>{
+   :<FlatList data={filteredLog} keyExtractor={(entry,i)=>entry.number+'-'+entry.date+'-'+i} initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} renderItem={({item:entry})=>{
     const t=TYPE_LABEL[entry.type]||TYPE_LABEL.otro;
     return <View key={entry.number+'-'+entry.date+'-'+i} style={[s.logRow,selectedItem==='recent:'+entry.number+'-'+entry.date?{borderWidth:4,borderColor:'#E8A400'}:null]}>
      <TouchableOpacity style={{flex:1}} onPress={()=>selectTap('recent:'+entry.number+'-'+entry.date,'Llamar a '+(entry.name||entry.number),()=>onCall(entry.number))}>
       <Text style={[s.logName,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{entry.name||entry.number}</Text>
       <Text style={{color:t.color,fontWeight:'900',fontSize:15}}>{t.label}{entry.duration>0?` · ${formatDuration(entry.duration)}`:''}</Text>
       <Text style={{color:'#536170',fontSize:15}}>{formatDate(entry.date)}</Text>
-      <Text style={{color:'#16834A',fontWeight:'900',fontSize:15,marginTop:4}}>Toca una vez para escuchar. Toca otra vez para devolver la llamada</Text>
+      <Text style={{color:'#16834A',fontWeight:'900',fontSize:15,marginTop:4}}>Toca para devolver la llamada</Text>
      </TouchableOpacity>
      <TouchableOpacity style={s.toDialer} onPress={()=>{onSpeak?.('Número '+(entry.name||entry.number)+' al teclado');setDialed(entry.number);setTab('teclado');}}>
       <Text style={s.toDialerText}>⌨{'\n'}AL TECLADO</Text>
      </TouchableOpacity>
     </View>;
-   })}
+   }}/>}
   </ScrollView>:null}
   {tab==='contactos'?<ScrollView contentContainerStyle={s.list}>
    <TextInput value={search} onChangeText={setSearch} placeholder="Buscar por nombre o número" style={s.input}/>
    <Text style={s.count}>{filteredContacts.length} contactos</Text>
    {contactsLoading&&filteredContacts.length===0?<ActivityIndicator size="large" color="#1976D2"/>:null}
    {!contactsLoading&&filteredContacts.length===0?<Text style={s.empty}>No se encontró ningún contacto con esa búsqueda.</Text>:null}
-   {filteredContacts.map(c=>{
+   <FlatList data={filteredContacts} keyExtractor={c=>c.id} initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} renderItem={({item:c})=>{
     const phone=c.phoneNumbers[0]||'';
     return <TouchableOpacity key={c.id} style={[s.contactRow,selectedItem==='dial-contact:'+c.id?{borderWidth:4,borderColor:'#E8A400'}:null]} onPress={()=>{if(phone)selectTap('dial-contact:'+c.id,'Llamar a '+c.name,()=>onCall(phone));}} disabled={!phone}>
      <View style={s.avatar}><Text style={s.initial}>{c.name?.[0]?.toUpperCase()||'?'}</Text></View>
@@ -150,7 +154,7 @@ export default function PhoneDialer({contacts,contactsLoading,initialNumber,call
      </View>
      <Text style={s.callBadge}>☎ LLAMAR</Text>
     </TouchableOpacity>;
-   })}
+   }}/>
   </ScrollView>:null}
   <View style={s.footer}>
    <TouchableOpacity style={[s.systemBtn,selectedItem==='system-dialer'?{borderWidth:4,borderColor:'#E8A400'}:null]} onPress={()=>selectTap('system-dialer','Abrir teléfono del sistema',onOpenSystemDialer)}>
@@ -177,6 +181,8 @@ const s=StyleSheet.create({
  keyDigit:{fontSize:32,fontWeight:'900',color:'#17212B'},
  keyLetters:{fontSize:11,fontWeight:'900',color:'#536170',letterSpacing:2},
  keyRow:{flexDirection:'row',gap:10,marginTop:12},
+ callBtn:{paddingVertical:20,borderRadius:16,alignItems:'center',marginTop:12,elevation:3},
+ callText:{color:'#FFF',fontWeight:'900',fontSize:26},
  actionBtn:{flex:1,paddingVertical:18,borderRadius:14,alignItems:'center'},
  actionText:{color:'#FFF',fontWeight:'900',fontSize:19},
  hint:{color:'#536170',fontSize:15,textAlign:'center',marginTop:14,fontWeight:'700'},

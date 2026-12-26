@@ -1,5 +1,5 @@
 import React,{useMemo,useState} from 'react';
-import {ActivityIndicator,Alert,Image,Linking,Modal,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import {ActivityIndicator,Alert,FlatList,Image,Linking,Modal,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
 
 export type PhoneContact={id:string;name:string;photoUri?:string;phoneNumbers:string[]};
 
@@ -46,29 +46,41 @@ export default function FullContacts({contacts,loading,error,onReload,onCall,onA
 
  const detailPhone=detail?.phoneNumbers[0]||'';
 
- return <View>
+ // Lista virtualizada: solo se dibujan los contactos visibles. Antes se
+ // dibujaba la agenda completa de golpe (con foto por contacto) y la app
+ // se trababa hasta forzar cierre en agendas grandes.
+ return <View style={{flex:1}}>
   <TextInput value={search} onChangeText={setSearch} placeholder="Buscar por nombre o número" style={s.input}/>
   <Text style={s.count}>{contacts.length} contactos en la agenda</Text>
   <TouchableOpacity style={[s.addBtn,sel('add-contact')]} onPress={()=>selectTap('add-contact','Agregar contacto nuevo',onAddNew)}>
    <Text style={s.addText}>＋ AGREGAR CONTACTO NUEVO</Text>
   </TouchableOpacity>
-  {loading?<ActivityIndicator size="large" color="#1976D2"/>:null}
-  {error?<View style={s.errorBox}>
+  {loading&&contacts.length===0?<ActivityIndicator size="large" color="#1976D2"/>:null}
+  {error&&contacts.length===0?<View style={s.errorBox}>
    <Text style={s.errorText}>{error}</Text>
    <TouchableOpacity style={s.retryBtn} onPress={()=>{onSpeak?.('Dar permiso o reintentar');onReload();}}><Text style={s.retryText}>DAR PERMISO / REINTENTAR</Text></TouchableOpacity>
   </View>:null}
-  {!loading&&!error&&filtered.length===0?<Text style={s.empty}>{contacts.length===0?'La agenda está vacía. Agrega un contacto nuevo o revisa el permiso de contactos.':'No se encontró ningún contacto con esa búsqueda.'}</Text>:null}
-  {filtered.map(c=>{
-   const phone=c.phoneNumbers[0]||'';
-   return <TouchableOpacity key={c.id} style={s.row} onPress={()=>{onSpeak?.(c.name);setDetail(c);}}>
-    {c.photoUri?<Image source={{uri:c.photoUri}} style={s.photo}/>:<View style={s.avatar}><Text style={s.initial}>{c.name?.[0]?.toUpperCase()||'?'}</Text></View>}
-    <View style={{flex:1}}>
-     <Text style={[s.name,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{c.name}</Text>
-     <Text style={s.phone} numberOfLines={1}>{phone||'Sin teléfono'}{c.phoneNumbers.length>1?`  ·  +${c.phoneNumbers.length-1} más`:''}</Text>
-    </View>
-    <Text style={s.chevron}>›</Text>
-   </TouchableOpacity>;
-  })}
+  {!loading&&filtered.length===0?<Text style={s.empty}>{contacts.length===0?'La agenda está vacía. Agrega un contacto nuevo o revisa el permiso de contactos.':'No se encontró ningún contacto con esa búsqueda.'}</Text>:null}
+  <FlatList
+   data={filtered}
+   keyExtractor={c=>c.id}
+   initialNumToRender={12}
+   maxToRenderPerBatch={12}
+   windowSize={7}
+   removeClippedSubviews
+   getItemLayout={(_d,i)=>({length:82,offset:82*i,index:i})}
+   renderItem={({item:c})=>{
+    const phone=c.phoneNumbers[0]||'';
+    return <TouchableOpacity style={s.row} onPress={()=>{onSpeak?.(c.name);setDetail(c);}}>
+     <View style={s.avatar}><Text style={s.initial}>{c.name?.[0]?.toUpperCase()||'?'}</Text></View>
+     <View style={{flex:1}}>
+      <Text style={[s.name,{fontSize:Math.max(19,fontSize-4)}]} numberOfLines={1}>{c.name}</Text>
+      <Text style={s.phone} numberOfLines={1}>{phone||'Sin teléfono'}{c.phoneNumbers.length>1?`  ·  +${c.phoneNumbers.length-1} más`:''}</Text>
+     </View>
+     <Text style={s.chevron}>›</Text>
+    </TouchableOpacity>;
+   }}
+  />
   <Modal visible={detail!==null} transparent animationType="slide" onRequestClose={()=>setDetail(null)}>
    <View style={s.backdrop}><View style={s.modal}>
     <Text style={s.modalTitle}>FICHA DEL CONTACTO</Text>
@@ -107,7 +119,7 @@ const s=StyleSheet.create({
  retryBtn:{backgroundColor:'#D52B2B',padding:14,borderRadius:12,alignItems:'center'},
  retryText:{color:'#FFF',fontWeight:'900',fontSize:16},
  empty:{color:'#536170',fontSize:18,fontWeight:'800',textAlign:'center',marginTop:24},
- row:{backgroundColor:'#FFF',borderRadius:14,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',gap:12},
+ row:{backgroundColor:'#FFF',borderRadius:14,padding:12,marginBottom:10,height:72,flexDirection:'row',alignItems:'center',gap:12},
  photo:{width:56,height:56,borderRadius:28},
  avatar:{width:56,height:56,borderRadius:28,backgroundColor:'#526B8A',alignItems:'center',justifyContent:'center'},
  initial:{fontSize:26,fontWeight:'900',color:'#FFF'},
